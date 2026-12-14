@@ -13,7 +13,7 @@ const faq=[
  ['¿Quiénes pueden participar?','Jóvenes de 12 a 18 años. Puedes comenzar aunque nunca hayas dado un discurso. El programa es gratuito.'],
  ['¿Cómo consigo mi acceso al campus?','Solicita tu inscripción desde esta página y envía el correo. La dirección revisará tu solicitud y te enviará un código personal si confirma tu cupo.'],
  ['¿Necesito estar en La Araucanía?','Los seis módulos se realizan en línea. Solo el encuentro de cierre es presencial. La sede y la fecha se comunicarán cuando estén confirmadas.'],
- ['¿Dónde se guarda mi avance?','Por ahora el progreso queda en este navegador y dispositivo, asociado a tu código. Puedes descargar tus apuntes desde el campus. Borrar los datos del navegador elimina el avance local.'],
+ ['¿Dónde se guarda mi avance?','Los módulos completados y las insignias se sincronizan con tu código personal. Usa el mismo código en cada equipo y no lo compartas. Tus apuntes quedan en el navegador en el que los escribiste. Descarga tu cuaderno antes de cambiar de equipo o borrar tus datos.'],
  ['¿Cómo obtengo el certificado?','La entrega se realizará en la jornada presencial. La dirección confirmará los requisitos de participación. Completar los ejercicios en la web no emite un certificado automático.']
 ]
 export function page(h,menu,toggle,active,select,icons={}){

@@ -25,7 +25,7 @@ function paint(tag,title,body,wide=false){
 function notice(s){if($('#notice'))$('#notice').textContent=s}
 function on(id,fn){const b=$('[data-do="'+id+'"]');if(b)b.onclick=fn}
 async function request(action,params={}){
- const r=await fetch('/api/campus',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,code:token,...params})})
+ const r=await fetch('/api/campus',{method:'POST',headers:{'Content-Type':'application/json'},keepalive:action==='progress',body:JSON.stringify({action,code:token,...params})})
  if(!r.headers.get('content-type')?.includes('application/json'))throw Error('El servidor del campus no está disponible.')
  const result=await r.json()
  if(!r.ok)throw Error(result.error||'No se pudo completar la operación.')
@@ -50,6 +50,65 @@ function registration(){
    on('copy',()=>copy(s))
  }
 }
+function syncStatus(){
+ const el=$('#sync-status')
+ if(!el||!auth)return
+ el.textContent=!auth.cloud?'Avance guardado en este navegador.':
+   auth.offline?'Sin conexión con la nube. Vuelve a sincronizar cuando tengas internet.':
+   auth.pending?'Sincronizando avance…':'Avance sincronizado con tu código.'
+}
+function mergeProgress(done){
+ const previous=record.done
+ record.done=Math.max(record.done,done)
+ auth.done=Math.max(auth.done||0,done)
+ if(record.done!==previous)save()
+ if($('#sync-status')&&record.done!==previous)dashboard()
+}
+async function syncProgress(){
+ const current=auth
+ if(!current?.cloud)return
+ if(current.pending)return
+ current.pending=true
+ syncStatus()
+ let failed=false
+ try{
+   do{
+     const total=record.done
+     const remote=await request('progress',{done:total})
+     if(auth!==current)return
+     if(!Number.isInteger(remote.done)||remote.done<total)throw Error('No se confirmó el avance')
+     mergeProgress(remote.done)
+   }while(record.done>current.done)
+ }catch{failed=true}
+ finally{
+   if(auth===current){
+     current.pending=false
+     current.offline=failed
+     syncStatus()
+   }
+ }
+}
+async function refreshCampus(){
+ const current=auth
+ if(!current?.cloud||current.refreshing)return
+ current.refreshing=true
+ const v=version
+ try{
+   const fresh=await request('refresh')
+   if(auth!==current)return
+   current.resources=fresh.resources
+   current.offline=false
+   mergeProgress(fresh.done)
+   if(record.done>current.done)await syncProgress()
+   if(auth===current&&v===version&&$('#live-links'))$('#live-links').innerHTML=classLinks(auth.modules[index])
+ }catch{if(auth===current)current.offline=true}
+ finally{
+   current.refreshing=false
+   if(auth===current)syncStatus()
+ }
+}
+window.addEventListener('online',refreshCampus)
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&$('#sync-status'))refreshCampus()})
 async function login(code){
  await safe(async v=>{
    const data=await request('login',{code})
@@ -57,17 +116,21 @@ async function login(code){
    token=code;auth=data
    try{record=JSON.parse(localStorage.getItem(key()))||{}}catch{record={}}
    record.done=Number.isInteger(record.done)?Math.min(6,Math.max(0,record.done)):0
+   const old=record.done
+   record.done=Math.max(old,data.done||0)
+   if(record.done>old)save()
    auth.director?admin():dashboard()
+   if(auth.cloud&&old>auth.done)syncProgress()
  })
 }
 function showLogin(){
- paint('Acceso privado','Ingresa al campus','<p>Usa el código personal que recibiste de la dirección del proyecto.</p><form><label>Código de acceso<input required maxlength="256" name="code" type="password" autocomplete="current-password" placeholder="Pega tu código aquí"></label><button class="btn gold">Ingresar '+svg('ArrowRight',18)+'</button></form><button class="text" data-do="signup">Solicitar un cupo gratuito</button>')
+ paint('Acceso privado','Ingresa al campus','<p>Tu código personal recupera tus módulos e insignias. Tus apuntes se guardan solo en este navegador.</p><form><label>Código de acceso<input required maxlength="256" name="code" type="password" autocomplete="current-password" placeholder="Pega tu código aquí"></label><button class="btn gold">Ingresar '+svg('ArrowRight',18)+'</button></form><button class="text" data-do="signup">Solicitar un cupo gratuito</button>')
  $('form').onsubmit=async e=>{e.preventDefault();const b=$('form button');b.disabled=true;await login(new FormData(e.target).get('code').trim());b.disabled=false}
  on('signup',registration)
 }
 function admin(){
  const options=auth.modules.slice(0,6).map((m,i)=>'<option value="'+m.id+'">'+(i+1)+'. '+esc(m.title)+'</option>').join('')
- paint('Dirección','Gestionar el campus','<p>Genera un código distinto para cada persona admitida. Dura 180 días. Compártelo en privado y conserva una copia.</p>'+btn('grant','Crear código','ShieldCheck')+'<div id="issued"></div><hr><h3>Clases y presentaciones</h3><p class="hint">'+(auth.local?'Los cambios se aplican a este servidor local.':'Sin una base de datos, debes publicar los enlaces mediante la variable AGUILA_RESOURCES de Vercel y volver a desplegar.')+'</p><form><label>Módulo<select name="id">'+options+'</select></label><label>Sala virtual<input type="url" name="meeting" placeholder="https://meet.google.com/…"></label><label>Presentación o video<input type="url" name="url" placeholder="https://www.canva.com/…"></label><button class="btn gold">'+(auth.local?'Guardar enlaces':'Preparar configuración')+'</button></form><div id="config"></div><div class="row">'+btn('preview','Vista de estudiante','Eye','ghost')+btn('close','Salir','LogOut','ghost')+'</div>')
+ paint('Dirección','Gestionar el campus','<p>Genera un código distinto para cada persona admitida. Dura 180 días. Compártelo en privado y conserva una copia.</p>'+btn('grant','Crear código','ShieldCheck')+'<div id="issued"></div><hr><h3>Clases y presentaciones</h3><p class="hint">'+(auth.cloud?'Los enlaces se publican al guardar. Quienes ya están en el campus pueden actualizar su ruta o volver a abrir el módulo.':auth.local?'Los cambios se aplican a este servidor local.':'Sin una base de datos, debes publicar los enlaces mediante la variable AGUILA_RESOURCES de Vercel y volver a desplegar.')+'</p><form><label>Módulo<select name="id">'+options+'</select></label><label>Sala virtual<input type="url" name="meeting" placeholder="https://meet.google.com/…"></label><label>Presentación o video<input type="url" name="url" placeholder="https://www.canva.com/…"></label><button class="btn gold">'+(auth.cloud?'Publicar enlaces':auth.local?'Guardar enlaces':'Preparar configuración')+'</button></form><div id="config"></div><div class="row">'+btn('preview','Vista de estudiante','Eye','ghost')+btn('close','Salir','LogOut','ghost')+'</div>')
  const form=$('form'),fields=form.elements
  function fill(){const r=auth.resources[fields.id.value];fields.meeting.value=r?.meeting||'';fields.url.value=r?.url||''}
  fill();fields.id.onchange=fill
@@ -78,8 +141,17 @@ function admin(){
    on('copy',()=>copy(invite))
  }))
  form.onsubmit=e=>{e.preventDefault();safe(async v=>{
-   const r=await request('save',Object.fromEntries(new FormData(form)))
+   const payload=Object.fromEntries(new FormData(form))
+   const submit=form.querySelector('button')
+   submit.disabled=true; notice('Guardando…')
+   let r
+   try{r=await request('save',payload)}finally{submit.disabled=false}
    if(v!==version)return
+   if(r.cloud){
+     auth.resources[r.id]=r.updated
+     notice('Enlaces publicados para el módulo '+r.id.slice(1)+'.')
+     return
+   }
    auth.resources=r.local?r.resources:{...auth.resources,[fields.id.value]:r.resources[fields.id.value]}
    if(!r.local)$('#config').innerHTML='<label>AGUILA_RESOURCES · pendiente de publicar<textarea readonly>'+esc(JSON.stringify(auth.resources))+'</textarea></label>'
    notice(r.local?'Enlaces guardados en el servidor local.':'Configuración preparada. Falta publicarla en Vercel.')
@@ -89,9 +161,10 @@ function dashboard(){
  const done=record.done
  paint('Mi campus',done===6?'¡Ruta completada!':'Tu ruta formativa',
  '<div class="barlabel"><b>'+done+' de 6 módulos</b><span>'+svg('Award',19)+' '+done+(done===1?' insignia':' insignias')+'</span></div><progress value="'+done+'" max="6"></progress>'+
- '<div class="lessons">'+auth.modules.map((m,i)=>'<button data-do="m'+i+'" '+(i>done?'disabled':'')+' class="'+(i===done?'current':'')+'"><small>'+(i===6?'★':'0'+(i+1))+'</small>'+esc(m.title)+svg(i<done?'BadgeCheck':i===done?'ChevronRight':'Lock',19)+'</button>').join('')+'</div><p class="hint">Tu avance y apuntes se guardan solo en este navegador. Si compartes el dispositivo, evita datos personales y descarga tu cuaderno antes de borrar tus datos.</p><div class="row">'+btn('export','Mi cuaderno','NotebookPen','ghost')+(auth.director?btn('admin','Dirección','ShieldCheck','ghost'):'')+btn('close','Salir','LogOut','ghost')+'</div>',true)
+ '<div class="lessons">'+auth.modules.map((m,i)=>'<button data-do="m'+i+'" '+(i>done?'disabled':'')+' class="'+(i===done?'current':'')+'"><small>'+(i===6?'★':'0'+(i+1))+'</small>'+esc(m.title)+svg(i<done?'BadgeCheck':i===done?'ChevronRight':'Lock',19)+'</button>').join('')+'</div><div class="syncbox"><span id="sync-status" role="status"></span>'+(auth.cloud?'<button class="text" data-do="refresh">'+svg('RotateCcw',15)+' Actualizar</button>':'')+'</div><p class="hint">Tus apuntes se guardan solo en este navegador. Descarga tu cuaderno si vas a cambiar de equipo. No incluyas datos personales.</p><div class="row">'+btn('export','Mi cuaderno','NotebookPen','ghost')+(auth.director?btn('admin','Dirección','ShieldCheck','ghost'):'')+btn('close','Salir','LogOut','ghost')+'</div>',true)
  for(let i=0;i<=done;i++)on('m'+i,()=>{index=i;tab=step=attempt=0;lesson()})
  on('admin',admin);on('export',download)
+ on('refresh',refreshCampus);syncStatus()
 }
 const prompts=[
  ['¿Qué causa te mueve y por qué?'],
@@ -148,18 +221,22 @@ function simulator(){
   on('another',()=>{step++;simulator()})
  }
 }
+function classLinks(m){
+ const r=auth.resources[m.id]||{}
+ const link=(url,t)=>/^https:\/\//i.test(url||'')?'<a class="btn ghost" rel="noreferrer" target="_blank" href="'+esc(url)+'">'+t+svg('ArrowUpRight',17)+'</a>':''
+ return '<div class="row">'+link(r.meeting,'Entrar a clase')+link(r.url,'Ver presentación')+'</div>'+(!r.url&&!r.meeting?'<p class="hint">'+(auth.offline?'Enlaces temporalmente no disponibles.':'La dirección aún no publica enlaces para esta sesión.')+'</p>':'')
+}
 function lesson(){
- const m=auth.modules[index],r=auth.resources[m.id]||{}
+ const m=auth.modules[index]
  const back=btn('back','Mi ruta','ArrowLeft','ghost')
  if(index===6){
-   paint('Hito 7 · Presencial','Cierre y graduación','<p>Ya tienes las seis insignias. Lleva tu plan de acción a la jornada de cierre. La dirección confirmará fecha, sede y entrega de certificados.</p><div class="example">'+esc(record['5-2'])+'</div><div class="row">'+back+btn('export','Descargar plan','NotebookPen')+'</div>')
+   paint('Hito 7 · Presencial','Cierre y graduación','<p>Ya tienes las seis insignias. Lleva tu plan de acción a la jornada de cierre. La dirección confirmará fecha, sede y entrega de certificados.</p><div class="example">'+esc(record['5-2']||'El plan queda en el equipo donde lo escribiste. Abre el módulo 6 en ese equipo para descargarlo.')+'</div><div class="row">'+back+btn('export','Descargar plan','NotebookPen')+'</div>')
    on('back',dashboard);on('export',download);return
  }
  const tabs='<div class="tabs">'+['Aprende','Practica','Evalúate'].map((t,i)=>'<button data-do="t'+i+'" class="'+(i===tab?'current':'')+'">'+(i+1)+'. '+t+'</button>').join('')+'</div>'
  let html=''
- const link=(url,t)=>/^https:\/\//i.test(url||'')?'<a class="btn ghost" rel="noreferrer" target="_blank" href="'+esc(url)+'">'+t+svg('ArrowUpRight',17)+'</a>':''
  if(tab===0){
-  html='<p>'+esc(m.summary)+'</p><div class="row">'+link(r.meeting,'Entrar a clase')+link(r.url,'Ver presentación')+'</div>'+(!r.url&&!r.meeting?'<p class="hint">La dirección aún no publica enlaces para esta sesión.</p>':'')+'<h3>Ideas clave</h3><ol>'+m.axes.map(a=>'<li>'+esc(a)+'</li>').join('')+'</ol>'
+  html='<p>'+esc(m.summary)+'</p><div id="live-links">'+classLinks(m)+'</div>'+'<h3>Ideas clave</h3><ol>'+m.axes.map(a=>'<li>'+esc(a)+'</li>').join('')+'</ol>'
  }else if(tab===1){
   html='<h3>'+esc(m.practicalTitle.split('«').pop().replace('»',''))+'</h3><ol>'+m.practicalSteps.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ol><div id="sim"></div>'+
    '<div class="timer"><strong id="time"></strong>'+btn('play','Iniciar','','ghost')+btn('reset','Reiniciar','RotateCcw','ghost')+'</div>'+
@@ -171,6 +248,7 @@ function lesson(){
  }
  paint('Módulo 0'+(index+1)+' de 6',esc(m.title),tabs+html+'<div class="row controls">'+back+btn('next',tab===0?'Ir a la práctica':tab===1?'Evaluarme':record.done>index?'Volver a la ruta':'Completar módulo')+'</div>',true)
  on('back',dashboard)
+ if(tab===0&&auth.cloud)refreshCampus()
  for(let i=0;i<3;i++)on('t'+i,()=>{tab=i;lesson()})
  if(tab===1){
   clock(m.defaultDuration);simulator()
@@ -190,8 +268,8 @@ function lesson(){
    if(attempt!==tests[index][2])return notice('Responde correctamente la pregunta para avanzar.')
    if(!$('#practice').checked)return notice('Confirma que realizaste la práctica.')
    if(prompts[index].some((_,j)=>!record[index+'-'+j]?.trim()))return notice('Completa tu cuaderno en la pestaña Practica antes de avanzar.')
-   record.done=index+1
-   const ok=save();dashboard();notice('Insignia obtenida · '+m.leapTo+(ok?'':' · Avance temporal, descarga tu cuaderno.'))
+   record.done=Math.max(record.done,index+1)
+   const ok=save();dashboard();syncProgress();notice('Insignia obtenida · '+m.leapTo+(ok?'':' · No se pudo guardar el cuaderno en el dispositivo.'))
  })
 }
 export function openPanel(action){if(action==='register')registration();else showLogin()}

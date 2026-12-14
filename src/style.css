@@ -157,3 +157,5 @@ progress::-webkit-progress-value{background:var(--gold)}
 @media(max-width:540px){.tabs button{font-size:12px;padding:10px 3px}.sheet .btn{font-size:13px;padding:0 12px;gap:6px}.sheet .row{gap:8px}.lessons button{gap:10px;font-size:15px;padding:12px}.timer strong{font-size:24px}.sheet p,.sheet li{font-size:15px}.timer{gap:7px;padding:10px}.timer .btn{padding:0 9px;font-size:12px;min-height:37px}.sheet .controls .btn{flex:1}}
 @media(max-width:355px){.nav .logo{font-size:13px}.nav .logo img{width:29px;height:29px}.nav .btn{padding:0 7px}.hero h1{font-size:15vw}.actions{flex-wrap:wrap}.tabs button{font-size:11px}.sheet{padding:16px}}
 
+.syncbox{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:20px 0 10px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;color:#c7d9f3;background:#0e1e35;font-size:14px}
+.syncbox .text{min-height:32px}.syncbox .text:hover{color:#ffe2a3}
