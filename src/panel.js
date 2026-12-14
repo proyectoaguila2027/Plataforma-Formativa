@@ -88,7 +88,7 @@ function admin(){
 function dashboard(){
  const done=record.done
  paint('Mi campus',done===6?'¡Ruta completada!':'Tu ruta formativa',
- '<div class="barlabel"><b>'+done+' de 6 módulos</b><span>'+svg('Award',19)+' '+done+' insignias</span></div><progress value="'+done+'" max="6"></progress>'+
+ '<div class="barlabel"><b>'+done+' de 6 módulos</b><span>'+svg('Award',19)+' '+done+(done===1?' insignia':' insignias')+'</span></div><progress value="'+done+'" max="6"></progress>'+
  '<div class="lessons">'+auth.modules.map((m,i)=>'<button data-do="m'+i+'" '+(i>done?'disabled':'')+' class="'+(i===done?'current':'')+'"><small>'+(i===6?'★':'0'+(i+1))+'</small>'+esc(m.title)+svg(i<done?'BadgeCheck':i===done?'ChevronRight':'Lock',19)+'</button>').join('')+'</div><p class="hint">Tu avance y apuntes se guardan solo en este navegador. Si compartes el dispositivo, evita datos personales y descarga tu cuaderno antes de borrar tus datos.</p><div class="row">'+btn('export','Mi cuaderno','NotebookPen','ghost')+(auth.director?btn('admin','Dirección','ShieldCheck','ghost'):'')+btn('close','Salir','LogOut','ghost')+'</div>',true)
  for(let i=0;i<=done;i++)on('m'+i,()=>{index=i;tab=step=attempt=0;lesson()})
  on('admin',admin);on('export',download)
