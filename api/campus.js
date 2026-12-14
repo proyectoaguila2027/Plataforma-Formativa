@@ -17,6 +17,14 @@ export function validLink(s){
   catch{return false}
 }
 export default async function handler(req,res){
+  return runCampus(req,res,async()=>{
+    if(process.env.SUPABASE_URL||process.env.NEXT_PUBLIC_SUPABASE_URL||process.env.VERCEL_ENV==='production'){
+      return import('../server/cloud.js')
+    }
+    return null
+  })
+}
+export async function runCampus(req,res,loadStore){
   const reply=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'private, no-store'});res.end(JSON.stringify(data))}
   if(req.method!=='POST')return reply(405,{})
   const key=process.env.AGUILA_SIGNING_KEY, admin=process.env.AGUILA_ADMIN
@@ -30,17 +38,48 @@ export default async function handler(req,res){
     const director=timingSafeEqual(digest(code),digest(admin))
     if(!director&&!admitted(code,key))return reply(401,{error:'Código incorrecto o vencido. Pide uno nuevo a la dirección.'})
     if(action==='invite')return director?reply(200,{invite:grant(key)}):reply(403,{})
-    const resources=JSON.parse(process.env.AGUILA_RESOURCES||'{}')
-    if(action==='save'){
-      if(!director)return reply(403,{})
-      const {id,url,meeting}=body
-      if(!/^m[1-6]$/.test(id)||[url,meeting].some(v=>typeof v!=='string'||v.length>1500||(v&&!validLink(v))))return reply(400,{error:'Usa enlaces HTTPS de Canva, Google, YouTube, Teams o Zoom.'})
-      resources[id]={url,meeting}
-      if(req.saveLocal) await req.saveLocal(resources)
-      return reply(200,{resources,local:!!req.saveLocal})
+    const profile=digest(code).toString('hex').slice(0,24)
+    const defaults=JSON.parse(process.env.AGUILA_RESOURCES||'{}')
+    if(action==='save'&&!director)return reply(403,{})
+    if(action==='progress'&&(!Number.isInteger(body.done)||body.done<0||body.done>6))
+      return reply(400,{error:'Avance no válido.'})
+    const store=await loadStore()
+    const local=!!req.saveLocal&&!store
+    const cloud=!!store
+    if(action==='progress'){
+      if(!store)return reply(503,{error:'La sincronización aún no está activa.'})
+      try{
+        const done=body.done?await store.advance(profile,body.done):await store.progress(profile)
+        return reply(200,{done,cloud:true})
+      }catch{return reply(503,{error:'Sincronización pendiente. Vuelve a intentarlo.'})}
     }
-    return reply(200,{director,profile:digest(code).toString('hex').slice(0,24),resources,
-      local:!!req.saveLocal,modules:SYLLABUS_MODULES.map(({guests,...mod})=>mod),
+    if(action==='save'){
+      const {id,url,meeting}=body
+      if(typeof id!=='string'||!/^m[1-6]$/.test(id)||[url,meeting].some(v=>typeof v!=='string'||v.length>1500||(v&&!validLink(v))))return reply(400,{error:'Usa enlaces HTTPS de Canva, Google, YouTube, Teams o Zoom.'})
+      if(store){
+        try{
+          const updated=await store.publish(id,url,meeting)
+          return reply(200,{cloud:true,id,updated})
+        }catch{return reply(503,{error:'No se confirmaron los cambios. Comprueba la conexión y vuelve a guardar.'})}
+      }
+      const resources={...defaults,[id]:{url,meeting}}
+      if(local)await req.saveLocal(resources)
+      return reply(200,{resources,local,cloud:false})
+    }
+    if(action&&action!=='login'&&action!=='refresh')return reply(400,{error:'Operación no válida.'})
+    let state={resources:defaults,cloud,done:0,local,offline:false}
+    if(store){
+      try{
+        const [links,done]=await Promise.all([store.resources(),store.progress(profile)])
+        state={...state,resources:{...defaults,...links},done}
+      }catch{
+        if(action==='refresh'||director)return reply(503,{error:'No se pudo consultar la nube. Vuelve a intentarlo en un momento.'})
+        state.offline=true
+      }
+    }
+    if(action==='refresh')return reply(200,state)
+    return reply(200,{director,profile,...state,
+      modules:SYLLABUS_MODULES.map(({guests,...mod})=>mod),
       scenarios:SEMAFORO_SCENARIOS,profiles:RADAR_PROFILES})
   }catch{return reply(400,{error:'No se pudo procesar el acceso. Consulta a la dirección.'})}
 }
