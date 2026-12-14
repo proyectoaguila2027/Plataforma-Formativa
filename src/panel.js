@@ -1,0 +1,205 @@
+import {paths} from './icons.js'
+export const svg=(name,size=20)=>'<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+paths[name]+'</svg>'
+
+
+const box=document.querySelector('#panel')
+const $=q=>box.querySelector(q)
+const esc=value=>String(value??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
+const btn=(id,title,icon='ArrowRight',kind='gold')=>'<button type="button" class="btn '+kind+'" data-do="'+id+'">'+title+(icon?svg(icon,17):'')+'</button>'
+const mail='proyectoaguila2026@gmail.com'
+let auth=null,record,token='',timer,index,tab,step=0,attempt=0,version=0
+const key=()=>'aguila-1-'+auth.profile
+const clearClock=()=>{clearInterval(timer);timer=null}
+function clear(){
+ clearClock();auth=record=null;token='';box.replaceChildren();version++
+}
+box.addEventListener('close',clear)
+box.addEventListener('click',e=>{if(e.target.closest('[data-do="close"]'))box.close()})
+function paint(tag,title,body,wide=false){
+ clearClock();version++
+ box.className=wide?'wide':''
+ box.innerHTML='<div class="sheet"><div class="panelhead"><div><p class="kicker">'+tag+'</p><h2 id="panelTitle" tabindex="-1">'+title+'</h2></div><button aria-label="Cerrar" data-do="close">'+svg('X',22)+'</button></div>'+body+'<p role="status" id="notice"></p></div>'
+ if(!box.open)box.showModal()
+ $('#panelTitle').focus({preventScroll:true});box.scrollTop=0
+}
+function notice(s){if($('#notice'))$('#notice').textContent=s}
+function on(id,fn){const b=$('[data-do="'+id+'"]');if(b)b.onclick=fn}
+async function request(action,params={}){
+ const r=await fetch('/api/campus',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,code:token,...params})})
+ if(!r.headers.get('content-type')?.includes('application/json'))throw Error('El servidor del campus no está disponible.')
+ const result=await r.json()
+ if(!r.ok)throw Error(result.error||'No se pudo completar la operación.')
+ return result
+}
+async function safe(f){
+ const v=version
+ try{await f(v)}catch(e){if(v===version)notice(e instanceof TypeError?'No hay conexión con el campus. Inténtalo otra vez.':e.message)}
+}
+async function copy(s){
+ try{await navigator.clipboard.writeText(s);notice('Copiado al portapapeles.')}catch{notice('Selecciona y copia el texto manualmente.')}
+}
+function registration(){
+ paint('Inscripción gratuita','Solicita tu cupo',
+ '<p>Para jóvenes de 12 a 18 años. La dirección revisará tu solicitud y responderá al correo desde el que la envíes.</p><form id="register"><label>Nombre de pila<input name="first" required maxlength="40" autocomplete="given-name" placeholder="Tu nombre"></label><label class="tick"><input type="checkbox" required>Confirmo que tengo entre 12 y 18 años.</label><p class="hint">Si eres menor de edad, revisa la solicitud con tu apoderado. No incluyas documentos, dirección ni teléfono.</p><button class="btn gold">Preparar correo '+svg('Mail',18)+'</button></form>')
+ $('#register').onsubmit=e=>{
+   e.preventDefault()
+   const name=new FormData(e.target).get('first').trim()
+   if(!name)return notice('Escribe tu nombre.')
+   const s='Hola, soy '+name+'. Tengo entre 12 y 18 años y me gustaría inscribirme en Proyecto Águila. ¿Me pueden indicar los próximos pasos? Gracias.'
+   paint('Inscripción · Último paso','Envía tu solicitud','<p>Aún no se ha enviado. Abre tu correo y pulsa Enviar, o copia el mensaje y envíalo a <strong>'+mail+'</strong>.</p><div class="example">'+esc(s)+'</div><div class="row"><a class="btn gold" href="mailto:'+mail+'?subject=Inscripci%C3%B3n%20Proyecto%20%C3%81guila&body='+encodeURIComponent(s)+'">Abrir correo '+svg('Send',17)+'</a>'+btn('copy','Copiar','Copy','ghost')+'</div>')
+   on('copy',()=>copy(s))
+ }
+}
+async function login(code){
+ await safe(async v=>{
+   const data=await request('login',{code})
+   if(v!==version||!box.open)return
+   token=code;auth=data
+   try{record=JSON.parse(localStorage.getItem(key()))||{}}catch{record={}}
+   record.done=Number.isInteger(record.done)?Math.min(6,Math.max(0,record.done)):0
+   auth.director?admin():dashboard()
+ })
+}
+function showLogin(){
+ paint('Acceso privado','Ingresa al campus','<p>Usa el código personal que recibiste de la dirección del proyecto.</p><form><label>Código de acceso<input required maxlength="256" name="code" type="password" autocomplete="current-password" placeholder="Pega tu código aquí"></label><button class="btn gold">Ingresar '+svg('ArrowRight',18)+'</button></form><button class="text" data-do="signup">Solicitar un cupo gratuito</button>')
+ $('form').onsubmit=async e=>{e.preventDefault();const b=$('form button');b.disabled=true;await login(new FormData(e.target).get('code').trim());b.disabled=false}
+ on('signup',registration)
+}
+function admin(){
+ const options=auth.modules.slice(0,6).map((m,i)=>'<option value="'+m.id+'">'+(i+1)+'. '+esc(m.title)+'</option>').join('')
+ paint('Dirección','Gestionar el campus','<p>Genera un código distinto para cada persona admitida. Dura 180 días. Compártelo en privado y conserva una copia.</p>'+btn('grant','Crear código','ShieldCheck')+'<div id="issued"></div><hr><h3>Clases y presentaciones</h3><p class="hint">'+(auth.local?'Los cambios se aplican a este servidor local.':'Sin una base de datos, debes publicar los enlaces mediante la variable AGUILA_RESOURCES de Vercel y volver a desplegar.')+'</p><form><label>Módulo<select name="id">'+options+'</select></label><label>Sala virtual<input type="url" name="meeting" placeholder="https://meet.google.com/…"></label><label>Presentación o video<input type="url" name="url" placeholder="https://www.canva.com/…"></label><button class="btn gold">'+(auth.local?'Guardar enlaces':'Preparar configuración')+'</button></form><div id="config"></div><div class="row">'+btn('preview','Vista de estudiante','Eye','ghost')+btn('close','Salir','LogOut','ghost')+'</div>')
+ const form=$('form'),fields=form.elements
+ function fill(){const r=auth.resources[fields.id.value];fields.meeting.value=r?.meeting||'';fields.url.value=r?.url||''}
+ fill();fields.id.onchange=fill
+ on('preview',dashboard)
+ on('grant',()=>safe(async v=>{
+   const {invite}=await request('invite');if(v!==version)return
+   $('#issued').innerHTML='<label>Código personal<input readonly value="'+esc(invite)+'"></label>'+btn('copy','Copiar código','Copy','ghost')
+   on('copy',()=>copy(invite))
+ }))
+ form.onsubmit=e=>{e.preventDefault();safe(async v=>{
+   const r=await request('save',Object.fromEntries(new FormData(form)))
+   if(v!==version)return
+   auth.resources=r.local?r.resources:{...auth.resources,[fields.id.value]:r.resources[fields.id.value]}
+   if(!r.local)$('#config').innerHTML='<label>AGUILA_RESOURCES · pendiente de publicar<textarea readonly>'+esc(JSON.stringify(auth.resources))+'</textarea></label>'
+   notice(r.local?'Enlaces guardados en el servidor local.':'Configuración preparada. Falta publicarla en Vercel.')
+ })}
+}
+function dashboard(){
+ const done=record.done
+ paint('Mi campus',done===6?'¡Ruta completada!':'Tu ruta formativa',
+ '<div class="barlabel"><b>'+done+' de 6 módulos</b><span>'+svg('Award',19)+' '+done+' insignias</span></div><progress value="'+done+'" max="6"></progress>'+
+ '<div class="lessons">'+auth.modules.map((m,i)=>'<button data-do="m'+i+'" '+(i>done?'disabled':'')+' class="'+(i===done?'current':'')+'"><small>'+(i===6?'★':'0'+(i+1))+'</small>'+esc(m.title)+svg(i<done?'BadgeCheck':i===done?'ChevronRight':'Lock',19)+'</button>').join('')+'</div><p class="hint">Tu avance y apuntes se guardan solo en este navegador. Si compartes el dispositivo, evita datos personales y descarga tu cuaderno antes de borrar tus datos.</p><div class="row">'+btn('export','Mi cuaderno','NotebookPen','ghost')+(auth.director?btn('admin','Dirección','ShieldCheck','ghost'):'')+btn('close','Salir','LogOut','ghost')+'</div>',true)
+ for(let i=0;i<=done;i++)on('m'+i,()=>{index=i;tab=step=attempt=0;lesson()})
+ on('admin',admin);on('export',download)
+}
+const prompts=[
+ ['¿Qué causa te mueve y por qué?'],
+ ['Mi motor mental y mi frase ancla'],
+ ['Comunica · Una pregunta que despierte curiosidad','Conecta · Una historia o evidencia','Transforma · Una acción concreta'],
+ ['Yo observo…','Yo siento…','Yo propongo…'],
+ ['¿Con qué pregunta recuperarías la atención?'],
+ ['¿Qué conectó con tu audiencia?','¿Qué mejorarás la próxima vez?','Plan a 15 días · ¿Qué harás, cuándo, dónde y cómo comprobarás el resultado?']
+]
+const tests=[
+ ['¿Qué ajuste te ayuda a proyectar tu voz sin forzarla?',['Acelerar cada frase','Apoyar la respiración y articular con claridad','Hablar siempre en el tono más alto'],1,'La proyección combina postura, aire y dicción. Prueba una pausa antes de la idea clave.'],
+ ['Faltan treinta segundos para tu turno. ¿Qué podrías hacer?',['Respirar con calma, decir tu frase ancla y estabilizar tu postura','Cambiar todo el guion','Evitar mirar al público'],0,'Una rutina breve centra tu atención en la tarea. No necesitas eliminar todos los nervios.'],
+ ['¿Qué cierre cumple la etapa Transforma?',['“Eso era todo”','“Me puse muy nervioso”','“Este viernes, trae una idea para mejorar el patio”'],2,'El cierre ofrece a la audiencia una acción concreta y realizable.'],
+ ['¿Cuál es una observación sin juicio?',['“Nunca te importa el grupo”','“La presentación aún no tiene tu diapositiva”','“Eres irresponsable”'],1,'Describe un hecho que ambos puedan verificar. Después expresa tu emoción y propón un acuerdo.'],
+ ['Te cuestionan un dato que no puedes verificar. ¿Cómo respondes?',['Reconozco el límite y me comprometo a verificarlo','Invento una cifra aproximada','Interrumpo para retomar el tema'],0,'Agradecer la pregunta y reconocer lo que falta protege la confianza del grupo.'],
+ ['¿Qué plan se puede verificar en 15 días?',['Hablar mejor algún día','Tener más seguridad','Presentar el martes una propuesta al curso y anotar dos comentarios'],2,'Un plan verificable incluye una acción, un momento y una forma de reconocer el resultado.']
+]
+function save(){try{localStorage.setItem(key(),JSON.stringify(record));return true}catch{notice('No se pudo guardar en este navegador. Descarga tu cuaderno antes de salir.');return false}}
+function download(){
+ const text=['Proyecto Águila · Mi cuaderno',record.done+' de 6 módulos',...prompts.flatMap((items,i)=>['',auth.modules[i].title,...items.map((q,j)=>q+'\n'+(record[i+'-'+j]||'—'))])].join('\n')
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+text],{type:'text/plain;charset=utf-8'}));a.download='Mi-cuaderno-Aguila.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+}
+function clock(total){
+ clearClock()
+ let remaining=total*1000,until
+ const draw=()=>{
+   const s=Math.ceil(remaining/1000)
+   $('#time').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')
+ }
+ const b=$('[data-do="play"]')
+ function pause(){clearClock();b.textContent=remaining?'Iniciar':'Repetir'}
+ on('play',()=>{
+   if(timer){remaining=Math.max(0,until-Date.now());pause();return}
+   if(!remaining)remaining=total*1000
+   until=Date.now()+remaining;b.textContent='Pausar'
+   timer=setInterval(()=>{remaining=Math.max(0,until-Date.now());draw();if(!remaining)pause()},150)
+ })
+ on('reset',()=>{remaining=total*1000;pause();draw()})
+ pause();draw()
+}
+function simulator(){
+ const sim=$('#sim')
+ if(index===3){
+  const sc=auth.scenarios[step]
+  sim.innerHTML='<h3>Semáforo · '+esc(sc.tag)+'</h3><p>'+esc(sc.situation)+'</p><div class="example">'+esc(sc.quote)+'</div><div class="row">'+['Pasivo','Agresivo','Asertivo'].map((t,i)=>btn('sc'+i,t,'','ghost')).join('')+'</div><p id="diagnosis"></p>'+btn('another','Otro escenario','RotateCcw','ghost')
+  ;['Pasivo','Agresivo','Asertivo'].forEach((t,i)=>on('sc'+i,()=>{
+   $('#diagnosis').textContent=(t===sc.expected?'¡Correcto! ':'Revisa la reacción. ')+sc.diagnosis+' Prueba decir “Observo '+sc.model.observo+' Siento '+sc.model.siento+' Propongo '+sc.model.propongo+'”'
+  }))
+  on('another',()=>{step=(step+1)%auth.scenarios.length;simulator()})
+ }
+ if(index===4){
+  const profiles=Object.values(auth.profiles),p=profiles[step%profiles.length],it=p.items[Math.floor(step/profiles.length)%p.items.length]
+  sim.innerHTML='<h3>Radar de público · '+esc(p.label)+'</h3><div class="example">'+esc(it.q)+'</div><details><summary>Ver una pista</summary>'+esc(it.tip)+'</details>'+btn('another','Otra pregunta','RotateCcw','ghost')
+  on('another',()=>{step++;simulator()})
+ }
+}
+function lesson(){
+ const m=auth.modules[index],r=auth.resources[m.id]||{}
+ const back=btn('back','Mi ruta','ArrowLeft','ghost')
+ if(index===6){
+   paint('Hito 7 · Presencial','Cierre y graduación','<p>Ya tienes las seis insignias. Lleva tu plan de acción a la jornada de cierre. La dirección confirmará fecha, sede y entrega de certificados.</p><div class="example">'+esc(record['5-2'])+'</div><div class="row">'+back+btn('export','Descargar plan','NotebookPen')+'</div>')
+   on('back',dashboard);on('export',download);return
+ }
+ const tabs='<div class="tabs">'+['Aprende','Practica','Evalúate'].map((t,i)=>'<button data-do="t'+i+'" class="'+(i===tab?'current':'')+'">'+(i+1)+'. '+t+'</button>').join('')+'</div>'
+ let html=''
+ const link=(url,t)=>/^https:\/\//i.test(url||'')?'<a class="btn ghost" rel="noreferrer" target="_blank" href="'+esc(url)+'">'+t+svg('ArrowUpRight',17)+'</a>':''
+ if(tab===0){
+  html='<p>'+esc(m.summary)+'</p><div class="row">'+link(r.meeting,'Entrar a clase')+link(r.url,'Ver presentación')+'</div>'+(!r.url&&!r.meeting?'<p class="hint">La dirección aún no publica enlaces para esta sesión.</p>':'')+'<h3>Ideas clave</h3><ol>'+m.axes.map(a=>'<li>'+esc(a)+'</li>').join('')+'</ol>'
+ }else if(tab===1){
+  html='<h3>'+esc(m.practicalTitle.split('«').pop().replace('»',''))+'</h3><ol>'+m.practicalSteps.map(s=>'<li>'+esc(s)+'</li>').join('')+'</ol><div id="sim"></div>'+
+   '<div class="timer"><strong id="time"></strong>'+btn('play','Iniciar','','ghost')+btn('reset','Reiniciar','RotateCcw','ghost')+'</div>'+
+   (index===1||index===2?'<div class="row">'+btn('short',index===1?'Ritual · 30 s':'Escritura · 5 min','','ghost')+btn('long',index===1?'Visualización · 3 min':'Discurso · 90 s','','ghost')+'</div>':'')+
+   '<p class="hint">El reloj es para ensayar. La plataforma no registra audio ni video.</p>'+prompts[index].map((q,j)=>'<label>'+q+'<textarea maxlength="2000" data-note="'+index+'-'+j+'">'+esc(record[index+'-'+j])+'</textarea></label>').join('')+'<p class="hint" id="autosave">Guardado automático en este navegador.</p>'
+ }else{
+  const [q,choices]=tests[index]
+  html='<h3>'+q+'</h3><div class="choices">'+choices.map((c,i)=>'<button data-do="q'+i+'">'+c+'</button>').join('')+'</div><p id="feedback" role="status"></p><label class="tick"><input type="checkbox" id="practice">Realicé el desafío práctico y revisé mis apuntes.</label>'
+ }
+ paint('Módulo 0'+(index+1)+' de 6',esc(m.title),tabs+html+'<div class="row controls">'+back+btn('next',tab===0?'Ir a la práctica':tab===1?'Evaluarme':record.done>index?'Volver a la ruta':'Completar módulo')+'</div>',true)
+ on('back',dashboard)
+ for(let i=0;i<3;i++)on('t'+i,()=>{tab=i;lesson()})
+ if(tab===1){
+  clock(m.defaultDuration);simulator()
+  on('short',()=>clock(index===1?30:300));on('long',()=>clock(m.defaultDuration))
+  box.querySelectorAll('[data-note]').forEach(el=>el.oninput=()=>{record[el.dataset.note]=el.value;$('#autosave').textContent=save()?'Apuntes guardados en este navegador.':'No se pudo guardar.'})
+ }
+ attempt=-1
+ if(tab===2)tests[index][1].forEach((_,i)=>on('q'+i,()=>{
+   attempt=i
+   box.querySelectorAll('.choices button').forEach((b,j)=>b.className=j===i?(i===tests[index][2]?'right':'wrong'):'')
+   $('#feedback').textContent=(i===tests[index][2]?'¡Correcto! ':'Inténtalo de nuevo. ')+tests[index][3]
+   notice('')
+ }))
+ on('next',()=>{
+   if(tab<2){tab++;lesson();return}
+   if(record.done>index)return dashboard()
+   if(attempt!==tests[index][2])return notice('Responde correctamente la pregunta para avanzar.')
+   if(!$('#practice').checked)return notice('Confirma que realizaste la práctica.')
+   if(prompts[index].some((_,j)=>!record[index+'-'+j]?.trim()))return notice('Completa tu cuaderno en la pestaña Practica antes de avanzar.')
+   record.done=index+1
+   const ok=save();dashboard();notice('Insignia obtenida · '+m.leapTo+(ok?'':' · Avance temporal, descarga tu cuaderno.'))
+ })
+}
+export function openPanel(action){if(action==='register')registration();else showLogin()}
+export function autoLogin(){
+ if(location.hash.startsWith('#acceso=')){
+   const code=location.hash.slice(8)
+   history.replaceState(null,'',location.pathname)
+   showLogin();login(code)
+ }
+}
+
