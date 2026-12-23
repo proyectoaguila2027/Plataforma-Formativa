@@ -101,3 +101,29 @@ test('Solicitud, aprobación, revocación, alta directa y rechazo',async()=>{
  assert.equal((await req(second.invite)).status,403)
  assert.equal((await req(a)).status,200)
 })
+
+test('Código opcional de Dirección, cambios exclusivos del titular y revocación',async()=>{
+ let stored=null
+ const db={...store,adminKey:async()=>stored,setAdminKey:async v=>{stored=v},allowAdminAttempt:async()=>true}
+ const req=(code,action='login',fields={})=>call(code,action,fields,db)
+ const next=randomBytes(6).toString('hex')
+ assert.equal((await req(admin,'setKey',{primary:admin,next:'short'})).status,400)
+ assert.equal((await req(a,'setKey',{primary:admin,next})).status,403)
+ assert.equal((await req(admin,'setKey',{primary:'wrong',next})).status,403)
+ assert.equal((await req(admin,'setKey',{primary:admin,next})).enabled,true)
+ assert(!JSON.stringify(stored).includes(next))
+ const first=await req(next)
+ assert(first.director&&!first.owner&&first.session)
+ assert.equal((await req(first.session,'invite')).status,200)
+ assert.equal((await req(first.session,'removeKey',{primary:admin})).status,403)
+ assert.equal((await req(admin,'setKey',{primary:admin,next:next.repeat(5)})).enabled,true)
+ assert.equal((await req(first.session,'refresh')).status,401)
+ assert.equal((await req(next)).status,401)
+ const second=await req(next.repeat(5))
+ assert(second.director)
+ assert.equal((await req(admin,'removeKey',{primary:admin})).enabled,false)
+ assert.equal((await req(second.session,'invite')).status,401)
+ assert((await req(admin)).owner)
+ db.allowAdminAttempt=async()=>false
+ assert.equal((await req(next)).status,429)
+})
