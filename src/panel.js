@@ -135,12 +135,38 @@ function showLogin(){
 }
 function admin(){
  const options=auth.modules.slice(0,6).map((m,i)=>'<option value="'+m.id+'">'+(i+1)+'. '+esc(m.title)+'</option>').join('')
- const links=auth.modules.slice(0,6).map(m=>auth.resources[m.id])
- const summary='<h3>Resumen de los seis módulos</h3><p>'+links.filter(r=>r?.meeting).length+' con sala virtual · '+links.filter(r=>r?.url).length+' con presentación o video</p><hr><h3>Invitaciones</h3>'
- paint('Dirección','Gestionar el campus',summary+'<p>Genera un código distinto para cada persona admitida. Dura 180 días. Compártelo en privado y conserva una copia.</p>'+btn('grant','Crear código','ShieldCheck')+'<div id="issued"></div><hr><h3>Clases y presentaciones</h3><p class="hint">'+(auth.cloud?'Los enlaces se publican al guardar. Quienes ya están en el campus pueden actualizar su ruta o volver a abrir el módulo.':auth.local?'Los cambios se aplican a este servidor local.':'Sin una base de datos, debes publicar los enlaces mediante la variable AGUILA_RESOURCES de Vercel y volver a desplegar.')+'</p><form><label>Módulo<select name="id">'+options+'</select></label><label>Sala virtual<input type="url" name="meeting" placeholder="https://meet.google.com/…"></label><label>Presentación o video<input type="url" name="url" placeholder="https://www.canva.com/…"></label><button class="btn gold">'+(auth.cloud?'Publicar enlaces':auth.local?'Guardar enlaces':'Preparar configuración')+'</button></form><div id="config"></div><div class="row">'+btn('preview','Vista de estudiante','Eye','ghost')+btn('close','Salir','LogOut','ghost')+'</div>')
+ const modules=auth.modules.slice(0,6)
+ const summary='<div id="overview"></div><hr><h3>Invitaciones</h3>'
+ function overview(){
+   const rows=modules.map(m=>auth.resources[m.id]||{})
+   const complete=rows.filter(r=>r.url&&r.meeting).length
+   const stats=[[complete,'Con ambos enlaces'],[rows.filter(r=>r.meeting).length,'Salas virtuales'],[rows.filter(r=>r.url).length,'Materiales']]
+   $('#overview').innerHTML='<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:18px 0">'+stats.map(([n,label])=>'<div style="border:1px solid #d8b66955;border-radius:14px;padding:12px 8px;background:#d8b66909"><strong style="display:block;color:var(--gold);font-size:24px">'+n+'<small style="font-size:13px"> / 6</small></strong><span style="font-size:12px;overflow-wrap:anywhere">'+label+'</span></div>').join('')+'</div><h3>Estado de los módulos</h3><p class="hint">Selecciona un módulo para editar sus enlaces.</p><div class="lessons">'+modules.map((m,i)=>{
+     const r=rows[i],ready=r.meeting&&r.url
+     const status=ready?'Ambos enlaces guardados':r.meeting?'Falta material':r.url?'Falta sala virtual':'Sin enlaces'
+     return '<button type="button" data-do="edit'+i+'"><small>0'+(i+1)+'</small><span style="flex:1;text-align:left">'+esc(m.title)+'<span style="display:block;font-size:12px;margin-top:4px;color:'+(ready?'#8ce2bc':'#eac681')+'">'+status+'</span></span>'+svg(ready?'BadgeCheck':'ChevronRight',18)+'</button>'
+   }).join('')+'</div>'
+   modules.forEach((m,i)=>on('edit'+i,()=>{
+     if(!selectModule(m.id))return
+     form.scrollIntoView({block:'center'})
+     fields.meeting.focus({preventScroll:true})
+   }))
+ }
+ paint('Dirección','Panel de administración',summary+'<p>Genera un código distinto para cada persona admitida. Dura 180 días. Compártelo en privado y conserva una copia.</p>'+btn('grant','Crear código','ShieldCheck')+'<div id="issued"></div><hr><h3>Clases y presentaciones</h3><p class="hint">'+(auth.cloud?'Los enlaces se publican al guardar. Quienes ya están en el campus pueden actualizar su ruta o volver a abrir el módulo.':auth.local?'Los cambios se aplican a este servidor local.':'Sin una base de datos, debes publicar los enlaces mediante la variable AGUILA_RESOURCES de Vercel y volver a desplegar.')+'</p><form><label>Módulo<select name="id">'+options+'</select></label><label>Sala virtual<input type="url" name="meeting" placeholder="https://meet.google.com/…"></label><label>Presentación o video<input type="url" name="url" placeholder="https://www.canva.com/…"></label><button class="btn gold">'+(auth.cloud?'Publicar enlaces':auth.local?'Guardar enlaces':'Preparar configuración')+'</button></form><div id="config"></div><div class="row">'+btn('preview','Vista de estudiante','Eye','ghost')+btn('close','Salir','LogOut','ghost')+'</div>',true)
  const form=$('form'),fields=form.elements
  function fill(){const r=auth.resources[fields.id.value];fields.meeting.value=r?.meeting||'';fields.url.value=r?.url||''}
- fill();fields.id.onchange=fill
+ let selected=fields.id.value
+ function selectModule(id){
+   fields.id.value=selected
+   if(selected===id)return true
+   const saved=auth.resources[selected]
+   if((fields.meeting.value!==(saved?.meeting||'')||fields.url.value!==(saved?.url||''))&&!window.confirm('¿Descartar los cambios sin guardar y cambiar de módulo?'))return false
+   fields.id.value=selected=id
+   fill();notice('')
+   return true
+ }
+ fill();fields.id.onchange=()=>selectModule(fields.id.value)
+ overview()
  on('preview',dashboard)
  on('grant',()=>safe(async v=>{
    const {invite}=await request('invite');if(v!==version)return
@@ -155,11 +181,12 @@ function admin(){
    try{r=await request('save',payload)}finally{submit.disabled=false}
    if(v!==version)return
    if(r.cloud){
-     auth.resources[r.id]=r.updated
+     auth.resources[r.id]=r.updated;overview()
      notice('Enlaces publicados para el módulo '+r.id.slice(1)+'.')
      return
    }
    auth.resources=r.local?r.resources:{...auth.resources,[fields.id.value]:r.resources[fields.id.value]}
+   if(r.local)overview()
    if(!r.local)$('#config').innerHTML='<label>AGUILA_RESOURCES · pendiente de publicar<textarea readonly>'+esc(JSON.stringify(auth.resources))+'</textarea></label>'
    notice(r.local?'Enlaces guardados en el servidor local.':'Configuración preparada. Falta publicarla en Vercel.')
  })}
