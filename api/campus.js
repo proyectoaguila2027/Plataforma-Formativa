@@ -1,5 +1,11 @@
-import {createHmac,randomBytes,timingSafeEqual,createHash} from 'node:crypto'
+import {promisify} from 'node:util'
+import {scrypt,createHmac,randomBytes,timingSafeEqual,createHash} from 'node:crypto'
 import {SYLLABUS_MODULES,SEMAFORO_SCENARIOS,RADAR_PROFILES} from '../server/course.js'
+const derive=promisify(scrypt)
+async function verifier(code,salt,key){
+ const data=createHmac('sha256',key).update('direction:'+code).digest()
+ return (await derive(data,salt,32,{N:32768,r:8,p:3,maxmem:64*1024*1024})).toString('hex')
+}
 const digest=s=>createHash('sha256').update(s).digest()
 const sign=(s,key)=>createHmac('sha256',key).update(s).digest('base64url').slice(0,24)
 export function grant(secret,now=Date.now()){
@@ -34,8 +40,46 @@ export async function runCampus(req,res,loadStore){
     if(body===undefined){let raw='';for await(const part of req){raw+=part;if(raw.length>16000)return reply(413,{})}body=JSON.parse(raw)}
     if(typeof body==='string')body=JSON.parse(body)
     const {code,action}=body
-    if(typeof code!=='string'||code.length>256)return reply(400,{error:'Revisa tu código.'})
-    const director=timingSafeEqual(digest(code),digest(admin))
+    if(typeof code!=='string'||code.length>1024)return reply(400,{error:'Revisa tu código.'})
+    const owner=timingSafeEqual(digest(code),digest(admin))
+    let director=owner,session
+    if(['keyStatus','setKey','removeKey'].includes(action)){
+      if(!owner)return reply(403,{error:'Usa el código principal de Dirección.'})
+      try{
+        const db=await loadStore()
+        if(action==='keyStatus')return reply(200,{enabled:!!await db.adminKey()})
+        if(typeof body.primary!=='string'||!timingSafeEqual(digest(body.primary),digest(admin)))return reply(403,{error:'Confirma el código principal original.'})
+        if(action==='removeKey'){await db.setAdminKey(null);return reply(200,{enabled:false})}
+        const next=body.next
+        if(typeof next!=='string'||next.trim()!==next||[...next].length<12||next.length>1024||/[\r\n]/.test(next)||next===admin||next===key||next.startsWith('AG-')||next.startsWith('DIR.')||admitted(next,key))
+          return reply(400,{error:'Usa una frase distinta de 12 a 1024 caracteres, sin espacios en los extremos ni prefijos AG- o DIR.'})
+        const salt=randomBytes(24).toString('hex')
+        await db.setAdminKey({salt,verifier:await verifier(next,salt,key)})
+        return reply(200,{enabled:true})
+      }catch{return reply(503,{error:'No se pudo confirmar el cambio. Revisa el estado del acceso.'})}
+    }
+    if(!owner&&action!=='apply'&&(code.startsWith('DIR.')||(action==='login'&&code.length>=12&&!code.startsWith('AG-')&&!admitted(code,key)))){
+      try{
+        const db=await loadStore()
+        if(code.startsWith('DIR.')){
+          const [,until,mac,...extra]=code.split('.')
+          if(!extra.length&&mac&&/^\d{13}$/.test(until)&&Number(until)>Date.now()){
+            const record=await db.adminKey()
+            director=!!record&&timingSafeEqual(digest(mac),digest(sign('session:'+record.salt+':'+until,key)))
+            if(director)session=code
+          }
+        }else if(db?.adminKey){
+          const source=req.headers?.['x-vercel-forwarded-for']||req.socket?.remoteAddress||'shared'
+          if(!await db.allowAdminAttempt(sign('login:'+source,key)))return reply(429,{error:'Demasiados intentos. Vuelve a probar en diez minutos.'})
+          const record=await db.adminKey()
+          if(record&&timingSafeEqual(digest(record.verifier),digest(await verifier(code,record.salt,key)))){
+            const until=Date.now()+8*3600000
+            session='DIR.'+until+'.'+sign('session:'+record.salt+':'+until,key)
+            director=true
+          }
+        }
+      }catch{return reply(503,{error:'No se pudo comprobar el acceso. Usa el código principal o vuelve a intentarlo.'})}
+    }
     const profile=digest(code).toString('hex').slice(0,24)
     let registry
     if(['apply','enroll','roster','decide'].includes(action)||(!director&&/^AG-[A-Za-z0-9_-]{24}$/.test(code))){
@@ -104,7 +148,7 @@ export async function runCampus(req,res,loadStore){
       }
     }
     if(action==='refresh')return reply(200,state)
-    return reply(200,{director,profile,...state,
+    return reply(200,{director,owner,session,profile,...state,
       modules:SYLLABUS_MODULES.map(({guests,...mod})=>mod),
       scenarios:SEMAFORO_SCENARIOS,profiles:RADAR_PROFILES})
   }catch{return reply(400,{error:'No se pudo procesar el acceso. Consulta a la dirección.'})}
