@@ -58,11 +58,59 @@ function registration(){
    })
  }
 }
-function students(){
- paint('Dirección','Estudiantes','<div class="row">'+btn('back','Volver al panel',null,'ghost')+btn('reload','Actualizar','RotateCcw','ghost')+'</div><h3>Alta directa</h3><form>'+aliasField+'<button class="btn gold">Crear acceso activo</button></form><div id="issued"></div><hr><p id="counts" role="status">Cargando…</p><label>Buscar por alias o referencia<input id="search" type="search"></label><label>Estado<select id="filter"><option value="">Todos</option>'+['pendiente','activo','rechazado','revocado','vencido'].map(x=>'<option value="'+x+'">'+x+'</option>').join('')+'</select></label><p class="hint">Solo aparecen los registros nuevos. Los códigos anteriores conservan su vigencia. Verifica el alias y la referencia antes de aprobar.</p><div id="list"></div>',true)
+const studentStatus=r=>r.estado==='activo'&&Date.parse(r.vence)<=Date.now()?'vencido':r.estado
+function desk(page,allow=()=>true){
+ box.classList.add('desk')
+ const items=[['home','Resumen','Compass',admin],['people','Estudiantes','Users',()=>students()],['requests','Solicitudes','ClipboardCheck',()=>students('pendiente')],['classes','Clases','MonitorPlay',classes],['report','Progreso','AudioLines',()=>admin(true)],['view','Vista de alumno','Eye',dashboard],['exit','Salir','LogOut',()=>box.close()]]
+ $('.sheet').insertAdjacentHTML('beforebegin','<aside class="rail" aria-label="Dirección"><div><img src="/icon.png" alt="">Proyecto Águila</div>'+items.map(([id,label,icon])=>'<button data-do="go-'+id+'" '+(page===id?'aria-current="page"':'')+'>'+svg(icon,18)+label+'</button>').join('')+'</aside>')
+ items.forEach(([id,,,fn])=>on('go-'+id,()=>{if(page!==id&&allow())fn()}))
+ $('.sheet').scrollTop=0
+ $('.rail [aria-current]')?.scrollIntoView({inline:'nearest',block:'nearest'})
+}
+function admin(report=false){
+ report=report===true
+ paint('Dirección · Campus',report?'Progreso formativo':'Resumen general','<div class="dtools"><span id="stamp" role="status">Consultando el campus…</span>'+btn('update','Actualizar','RotateCcw','ghost')+'</div><div id="metrics"></div>',true)
+ desk(report?'report':'home')
+ const update=$('[data-do="update"]')
+ async function load(){
+   const v=version
+   update.disabled=true
+   $('#stamp').textContent='Consultando el campus…'
+   const [roster,fresh]=await Promise.allSettled([request('roster'),request('refresh')])
+   if(v!==version)return
+   update.disabled=false
+   if(fresh.status==='fulfilled')auth.resources=fresh.value.resources
+   const ready=fresh.status==='fulfilled'?auth.modules.slice(0,6).filter(m=>auth.resources[m.id]?.url&&auth.resources[m.id]?.meeting).length:null
+   if(roster.status==='rejected'){
+     $('#stamp').textContent='No se pudo cargar el registro. Vuelve a intentarlo.'
+     $('#metrics').innerHTML=btn('classes','Gestionar clases','MonitorPlay')
+     on('classes',classes);return
+   }
+   const rows=roster.value.rows,active=rows.filter(r=>studentStatus(r)==='activo'),pending=rows.filter(r=>r.estado==='pendiente')
+   const n=active.length,end=active.filter(r=>r.done===6).length,average=n?Math.round(100*active.reduce((a,r)=>a+r.done,0)/(6*n)):0
+   $('#stamp').textContent=ready===null?'No se pudieron actualizar las clases.':'Actualizado a las '+new Date().toLocaleTimeString('es-CL',{hour:'2-digit',minute:'2-digit'})
+   const cards=[['people','Activos',n,'Users'],['requests','Pendientes',pending.length,'Clock'],['report','Ruta completa',end,'Award'],['classes','Clases con ambos enlaces',ready===null?'—':ready+' / 6','MonitorPlay']]
+   const stats='<div class="kpis">'+cards.map(([id,label,value,icon])=>'<button data-do="stat-'+id+'">'+svg(icon,19)+'<b>'+value+'</b><span>'+label+'</span></button>').join('')+'</div>'
+   const chart='<div class="tile"><h3>Avance por módulo</h3><p>Estudiantes activos que completaron cada etapa</p>'+auth.modules.slice(0,6).map((m,i)=>{
+     const hits=active.filter(r=>r.done>i).length
+     return '<div class="dbar"><span>0'+(i+1)+' · '+esc(m.title)+'</span><b>'+hits+' / '+n+'</b><progress aria-label="'+esc(m.title)+'" max="'+(n||1)+'" value="'+hits+'"></progress></div>'
+   }).join('')+'</div>'
+   const ring='<div class="tile"><h3>Avance promedio</h3><div class="dial" style="--pct:'+average+'%"><b>'+(n?average+'%':'—')+'</b></div><p>'+(n?end+' de '+n+' completaron los seis módulos.':'Aún no hay estudiantes activos.')+'</p></div>'
+   const todo='<div class="tile"><h3>Admisión</h3><p>'+(pending.length?pending.length+' por revisar.':'Sin solicitudes pendientes.')+'</p>'+btn('review',pending.length?'Revisar solicitudes':'Registrar estudiante','ArrowRight','ghost')+'</div>'
+   const detail=report?'<div class="tile"><h3>Avance individual</h3>'+(!n?'<p>Sin registros activos.</p>':active.sort((a,b)=>a.done-b.done).map(r=>'<div class="dbar"><span>'+esc(r.alias)+' · '+esc(r.perfil.slice(0,8))+'</span><b>'+r.done+' / 6</b><progress aria-label="'+esc(r.alias)+'" value="'+r.done+'" max="6"></progress></div>').join(''))+'</div>':''
+   $('#metrics').innerHTML=stats+'<div class="panes">'+chart+'<div>'+ring+todo+'</div></div>'+detail+'<p class="hint">El avance incluye solo registros activos con alias. Los códigos anteriores al registro quedan fuera de las estadísticas.</p>'
+   cards.forEach(([id])=>on('stat-'+id,()=>{if(report&&id==='report')$('#metrics > .tile').scrollIntoView();else $('[data-do="go-'+id+'"]').click()}))
+   on('review',()=>students(pending.length?'pendiente':''))
+ }
+ on('update',load);load()
+}
+function students(filterBy=""){
+ paint('Dirección','Estudiantes','<div class="row">'+btn('reload','Actualizar','RotateCcw','ghost')+'</div><h3>Alta directa</h3><form>'+aliasField+'<button class="btn gold">Crear acceso activo</button></form><div id="issued"></div><hr><p id="counts" role="status">Cargando…</p><label>Buscar por alias o referencia<input id="search" type="search"></label><label>Estado<select id="filter"><option value="">Todos</option>'+['pendiente','activo','rechazado','revocado','vencido'].map(x=>'<option value="'+x+'">'+x+'</option>').join('')+'</select></label><p class="hint">Solo aparecen los registros nuevos. Los códigos anteriores conservan su vigencia. Verifica el alias y la referencia antes de aprobar.</p><div id="list"></div>',true)
+ desk(filterBy?'requests':'people',()=>!$('#issued').textContent||window.confirm('¿Guardaste el código? Al salir dejará de verse.'))
+ $('#filter').value=filterBy
  const session=version
  let rows=[],seq=0
- const status=r=>r.estado==='activo'&&Date.parse(r.vence)<=Date.now()?'vencido':r.estado
+ const status=studentStatus
  function draw(){
    const q=$('#search').value.trim().toLowerCase(),filter=$('#filter').value
    const matches=rows.filter(r=>(!filter||status(r)===filter)&&(r.alias+' '+r.perfil.slice(0,8)).toLowerCase().includes(q))
@@ -81,7 +129,7 @@ function students(){
      rows=data.rows;draw()
    })
  }
- on('back',admin);on('reload',load)
+ on('reload',load)
  $('#search').oninput=draw;$('#filter').onchange=draw
  $('#list').onclick=e=>{
    const b=e.target.closest('[data-state]')
@@ -195,10 +243,10 @@ function showLogin(){
  $('form').onsubmit=async e=>{e.preventDefault();const b=$('form button');b.disabled=true;await login(new FormData(e.target).get('code').trim());b.disabled=false}
  on('signup',registration)
 }
-function admin(){
+function classes(){
  const options=auth.modules.slice(0,6).map((m,i)=>'<option value="'+m.id+'">'+(i+1)+'. '+esc(m.title)+'</option>').join('')
  const modules=auth.modules.slice(0,6)
- const summary=btn('students','Estudiantes y solicitudes','ShieldCheck')+'<div id="overview"></div><hr>'
+ const summary='<div id="overview"></div><hr>'
  function overview(){
    const rows=modules.map(m=>auth.resources[m.id]||{})
    const complete=rows.filter(r=>r.url&&r.meeting).length
@@ -214,7 +262,7 @@ function admin(){
      fields.meeting.focus({preventScroll:true})
    }))
  }
- paint('Dirección','Panel de administración',summary+'<h3>Clases y presentaciones</h3><p class="hint">'+(auth.cloud?'Los enlaces se publican al guardar. Quienes ya están en el campus pueden actualizar su ruta o volver a abrir el módulo.':auth.local?'Los cambios se aplican a este servidor local.':'Sin una base de datos, debes publicar los enlaces mediante la variable AGUILA_RESOURCES de Vercel y volver a desplegar.')+'</p><form><label>Módulo<select name="id">'+options+'</select></label><label>Sala virtual<input type="url" name="meeting" placeholder="https://meet.google.com/…"></label><label>Presentación o video<input type="url" name="url" placeholder="https://www.canva.com/…"></label><button class="btn gold">'+(auth.cloud?'Publicar enlaces':auth.local?'Guardar enlaces':'Preparar configuración')+'</button></form><div id="config"></div><div class="row">'+btn('preview','Vista de estudiante','Eye','ghost')+btn('close','Salir','LogOut','ghost')+'</div>',true)
+ paint('Dirección','Clases y materiales',summary+'<h3>Clases y presentaciones</h3><p class="hint">'+(auth.cloud?'Los enlaces se publican al guardar. Quienes ya están en el campus pueden actualizar su ruta o volver a abrir el módulo.':auth.local?'Los cambios se aplican a este servidor local.':'Sin una base de datos, debes publicar los enlaces mediante la variable AGUILA_RESOURCES de Vercel y volver a desplegar.')+'</p><form><label>Módulo<select name="id">'+options+'</select></label><label>Sala virtual<input type="url" name="meeting" placeholder="https://meet.google.com/…"></label><label>Presentación o video<input type="url" name="url" placeholder="https://www.canva.com/…"></label><button class="btn gold">'+(auth.cloud?'Publicar enlaces':auth.local?'Guardar enlaces':'Preparar configuración')+'</button></form><div id="config"></div><div class="row">'+btn('preview','Vista de estudiante','Eye','ghost')+btn('close','Salir','LogOut','ghost')+'</div>',true)
  const form=$('form'),fields=form.elements
  function fill(){const r=auth.resources[fields.id.value];fields.meeting.value=r?.meeting||'';fields.url.value=r?.url||''}
  let selected=fields.id.value
@@ -230,7 +278,7 @@ function admin(){
  fill();fields.id.onchange=()=>selectModule(fields.id.value)
  overview()
  on('preview',dashboard)
- on('students',()=>{const saved=auth.resources[selected];if((fields.meeting.value===(saved?.meeting||'')&&fields.url.value===(saved?.url||''))||window.confirm('¿Descartar cambios sin guardar?'))students()})
+ desk('classes',()=>{const saved=auth.resources[selected];return (fields.meeting.value===(saved?.meeting||'')&&fields.url.value===(saved?.url||''))||window.confirm('¿Descartar cambios sin guardar?')})
  form.onsubmit=e=>{e.preventDefault();safe(async v=>{
    const payload=Object.fromEntries(new FormData(form))
    const submit=form.querySelector('button')
