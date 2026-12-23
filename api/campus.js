@@ -70,10 +70,11 @@ export async function runCampus(req,res,loadStore){
     let state={resources:defaults,cloud,done:0,local,offline:false}
     if(store){
       try{
-        const [links,done]=await Promise.all([store.resources(),store.progress(profile)])
+        const [links,done]=await Promise.all([store.resources(),director && action!=='refresh' ? store.progress(profile).catch(()=>0) : store.progress(profile)])
         state={...state,resources:{...defaults,...links},done}
       }catch{
-        if(action==='refresh'||director)return reply(503,{error:'No se pudo consultar la nube. Vuelve a intentarlo en un momento.'})
+        if(action==='refresh'||(director&&body.allowRecovery!==true))return reply(503,{error:'No se pudo consultar la nube. Vuelve a intentarlo en un momento.'})
+        if(director)return reply(200,{director:true,recovery:true})
         state.offline=true
       }
     }
