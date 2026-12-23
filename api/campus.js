@@ -139,6 +139,12 @@ export async function runCampus(req,res,loadStore){
     if(action==='progress'&&(!Number.isInteger(body.done)||body.done<0||body.done>6))
       return reply(400,{error:'Avance no válido.'})
     const store=registry||await loadStore()
+    if(!director&&!registry&&store?.membership){
+      try{
+        const linked=await store.membership(profile)
+        if(linked&&(linked.estado!=='activo'||!(Date.parse(linked.vence)>Date.now())))return reply(403,{error:'Acceso inactivo o vencido. Consulta a Dirección.'})
+      }catch{return reply(503,{error:'No se pudo comprobar tu acceso. Vuelve a intentarlo.'})}
+    }
     const local=!!req.saveLocal&&!store
     const cloud=!!store
     if(action==='progress'){
