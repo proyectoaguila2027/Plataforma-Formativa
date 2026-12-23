@@ -69,3 +69,35 @@ test('Dirección puede gestionar enlaces si falla solo el avance',async()=>{
  assert.equal(result.done,0)
  assert.ok(result.resources)
 })
+
+test('Solicitud, aprobación, revocación, alta directa y rechazo',async()=>{
+ const records=new Map()
+ const db={...store,
+   async enroll(id,alias,origin){records.set(id,{alias,estado:origin?'pendiente':'activo',vence:new Date(Date.now()+86400000).toISOString()});return true},
+   membership:id=>records.get(id),
+   roster:()=>[...records.values()],
+   decide(id,state){records.get(id).estado=state;return true}
+ }
+ const req=(code,action='login',body={})=>call(code,action,body,db)
+ const data={alias:'Prueba',confirmed:true}
+ assert.equal((await req('','apply',{alias:'Prueba'})).status,400)
+ const pending=await req('','apply',data)
+ const id=[...records.keys()][0]
+ assert.equal(pending.ref,id.slice(0,8))
+ assert.equal((await req(pending.invite)).status,403)
+ assert.equal((await req(a,'roster')).status,403)
+ assert.equal((await req(a,'enroll',data)).status,403)
+ assert.equal((await req(a,'decide',{id,state:'activo'})).status,403)
+ assert.equal((await req(admin,'roster')).rows.length,1)
+ await req(admin,'decide',{id,state:'activo'})
+ assert.equal((await req(pending.invite)).director,false)
+ await req(admin,'decide',{id,state:'revocado'})
+ assert.equal((await req(pending.invite,'refresh')).status,403)
+ assert.equal((await req(pending.invite,'progress',{done:1})).status,403)
+ const direct=await req(admin,'enroll',data)
+ assert.equal((await req(direct.invite)).status,200)
+ const second=await req('','apply',data)
+ await req(admin,'decide',{id:[...records.keys()].at(-1),state:'rechazado'})
+ assert.equal((await req(second.invite)).status,403)
+ assert.equal((await req(a)).status,200)
+})
