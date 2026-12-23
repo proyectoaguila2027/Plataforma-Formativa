@@ -81,24 +81,50 @@ export async function runCampus(req,res,loadStore){
       }catch{return reply(503,{error:'No se pudo comprobar el acceso. Usa el código principal o vuelve a intentarlo.'})}
     }
     const profile=digest(code).toString('hex').slice(0,24)
+    if(['pushStatus','pushEnable','pushDisable','pushTest'].includes(action)){
+      if(!director)return reply(403,{})
+      try{
+        const db=await loadStore()
+        if(action==='pushStatus')return reply(200,await db.pushStatus(body.endpoint))
+        if(action==='pushTest')return await db.notifyApplication(true)?reply(200,{ok:true}):reply(409,{error:'Activa los avisos primero.'})
+        let device=null
+        if(action==='pushEnable'){
+          const {endpoint,keys}=body.subscription||{}
+          if(typeof endpoint!=='string'||endpoint.length>3000||!/^https:\/\/(?:fcm\.googleapis\.com|(?:[a-z0-9-]+\.)*push\.apple\.com|updates\.push\.services\.mozilla\.com|(?:[a-z0-9-]+\.)*notify\.windows\.com)\/[^\s]+$/.test(endpoint)||
+            !/^[A-Za-z0-9_-]{87}$/.test(keys?.p256dh)||!/^[A-Za-z0-9_-]{22}$/.test(keys?.auth))return reply(400,{error:'Suscripción no compatible. Prueba Safari en iPhone o Chrome en Android.'})
+          device={endpoint,keys:{auth:keys.auth,p256dh:keys.p256dh}}
+        }
+        await db.configurePush(device)
+        return reply(200,{ok:true})
+      }catch{return reply(503,{error:'No se pudo confirmar el aviso. Comprueba el permiso y vuelve a intentar.'})}
+    }
     let registry
-    if(['apply','enroll','roster','decide'].includes(action)||(!director&&/^AG-[A-Za-z0-9_-]{24}$/.test(code))){
-      if(action!=='apply'&&!director&&['enroll','roster','decide'].includes(action))return reply(403,{})
+    if(['apply','enroll','importMail','roster','decide'].includes(action)||(!director&&/^AG-[A-Za-z0-9_-]{24}$/.test(code))){
+      if(action!=='apply'&&!director&&['enroll','importMail','roster','decide'].includes(action))return reply(403,{})
       try{
         registry=await loadStore()
-        if(action==='apply'||action==='enroll'){
+        if(action==='apply'||action==='enroll'||action==='importMail'){
           const alias=typeof body.alias==='string'?body.alias.trim().normalize('NFC'):''
           if(!/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9 _-]{1,31}$/.test(alias)||/\d{5}/.test(alias)||(action==='apply'&&body.confirmed!==true))return reply(400,{error:'Usa un alias de 2 a 32 caracteres sin datos de contacto y confirma la edad.'})
+          if(action==='importMail'){
+            const id=randomBytes(12).toString('hex')
+            return await registry.importMail(id,alias)?reply(200,{ok:true}):reply(409,{error:'Ya existe una solicitud por correo con ese alias. Verifica la lista.'})
+          }
           const invite='AG-'+randomBytes(18).toString('base64url')
           const source=req.headers?.['x-vercel-forwarded-for']||req.socket?.remoteAddress||'shared'
           const origin=action==='apply'?sign('registro:'+source,key):null
           if(!await registry.enroll(digest(invite).toString('hex').slice(0,24),alias,origin))return reply(429,{error:'Hay muchas solicitudes. Inténtalo en diez minutos.'})
+          if(action==='apply'&&registry.notifyApplication){
+            try{await registry.notifyApplication()}catch{console.warn('No se pudo entregar el aviso de postulación')}
+          }
           return reply(200,{invite,ref: digest(invite).toString('hex').slice(0,8)})
         }
         if(action==='roster')return reply(200,{rows:await registry.roster()})
         if(action==='decide'){
           if(!/^[a-f0-9]{24}$/.test(body.id)||typeof body.id!=='string'||!['activo','rechazado','revocado'].includes(body.state))return reply(400,{error:'Cambio no válido.'})
-          return await registry.decide(body.id,body.state)?reply(200,{ok:true}):reply(409,{error:'El estado cambió. Actualiza la lista.'})
+          const invite=body.state==='activo'&&body.mail===true?'AG-'+randomBytes(18).toString('base64url'):undefined
+          const newProfile=invite?digest(invite).toString('hex').slice(0,24):undefined
+          return await registry.decide(body.id,body.state,newProfile)?reply(200,{ok:true,invite}):reply(409,{error:'El estado cambió. Actualiza la lista.'})
         }
         const entry=await registry.membership(profile)
         if(entry?.estado==='pendiente')return reply(403,{error:'Tu solicitud está pendiente de revisión. Conserva tu código.'})
