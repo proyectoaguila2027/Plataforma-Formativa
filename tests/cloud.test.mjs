@@ -53,3 +53,19 @@ test('Una interrupción no se presenta como una publicación exitosa',async()=>{
   assert.equal((await call(admin,'save',{id:'m2',url:'',meeting:''},{})).status,503)
 })
 
+
+test('Recuperación exclusiva para Dirección sin exponer materiales ni simular guardado',async()=>{
+ const flags={allowRecovery:true}
+ assert.deepEqual(await call(admin,'login',flags,{}),{status:200,director:true,recovery:true})
+ assert.equal((await call('invalido','login',flags,{})).status,401)
+ assert.equal((await call(a,'login',flags,{})).director,false)
+ assert.equal((await call(admin,'login',{},{})).status,503)
+ assert.equal((await call(admin,'refresh',flags,{})).status,503)
+ assert.equal((await call(admin,'login',flags)).director,true)
+})
+test('Dirección puede gestionar enlaces si falla solo el avance',async()=>{
+ const result=await call(admin,'login',{}, {...store,progress:async()=>{throw Error()}})
+ assert.equal(result.director,true)
+ assert.equal(result.done,0)
+ assert.ok(result.resources)
+})
