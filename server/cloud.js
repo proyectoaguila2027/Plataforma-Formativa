@@ -57,3 +57,14 @@ export async function roster(){
  }
  return result
 }
+
+export async function adminKey(){
+ return unwrap(await db().from('aguila_direccion').select('salt,verifier').eq('id',1).maybeSingle())
+}
+export async function setAdminKey(value){
+ if(value)unwrap(await db().from('aguila_direccion').upsert({id:1,...value}))
+ else unwrap(await db().from('aguila_direccion').delete().eq('id',1))
+}
+export async function allowAdminAttempt(origin){
+ return unwrap(await db().rpc('aguila_intento',{p_origen:origin}))
+}

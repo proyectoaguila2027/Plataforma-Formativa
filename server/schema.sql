@@ -57,3 +57,33 @@ $$;
 revoke all on function public.aguila_solicitar(text,text,text) from public,anon,authenticated;
 grant execute on function public.aguila_solicitar(text,text,text) to service_role;
 notify pgrst,'reload schema';
+
+-- Single optional secondary credential, managed only with the original key.
+create table if not exists public.aguila_direccion (
+ id integer primary key check (id=1),
+ salt text not null,
+ verifier text not null
+);
+create table if not exists public.aguila_intentos (
+ origen text primary key,
+ inicio timestamptz not null default now(),
+ total integer not null default 1
+);
+alter table public.aguila_direccion enable row level security;
+alter table public.aguila_intentos enable row level security;
+revoke all on public.aguila_direccion,public.aguila_intentos from public,anon,authenticated;
+grant select,insert,update,delete on public.aguila_direccion,public.aguila_intentos to service_role;
+create or replace function public.aguila_intento(p_origen text)
+returns boolean language plpgsql security invoker set search_path=''
+as $$
+declare n integer;
+begin
+ delete from public.aguila_intentos where inicio < now()-interval '10 minutes';
+ insert into public.aguila_intentos(origen) values(p_origen)
+ on conflict(origen) do update set total=aguila_intentos.total+1 returning total into n;
+ return n<=10;
+end;
+$$;
+revoke all on function public.aguila_intento(text) from public,anon,authenticated;
+grant execute on function public.aguila_intento(text) to service_role;
+notify pgrst,'reload schema';
