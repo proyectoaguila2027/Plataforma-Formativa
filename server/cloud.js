@@ -30,3 +30,30 @@ export async function progress(profile){
 export async function advance(profile,done){
   return unwrap(await db().rpc('aguila_avanzar',{p_perfil:profile,p_total:done}))
 }
+
+export async function enroll(perfil,alias,origin){
+ if(origin)return unwrap(await db().rpc('aguila_solicitar',{p_perfil:perfil,p_alias:alias,p_origen:origin}))
+ unwrap(await db().from('aguila_alumnos').insert({perfil,alias,estado:'activo'}))
+ return true
+}
+export async function membership(perfil){
+ return unwrap(await db().from('aguila_alumnos').select('estado,vence').eq('perfil',perfil).maybeSingle())
+}
+export async function decide(perfil,estado){
+ const from=estado==='revocado'?'activo':'pendiente'
+ const patch={estado,origen:null}
+ if(estado==='activo')patch.vence=new Date(Date.now()+180*86400000).toISOString()
+ return !!unwrap(await db().from('aguila_alumnos').update(patch).eq('perfil',perfil).eq('estado',from).select('perfil').maybeSingle())
+}
+export async function roster(){
+ const result=[]
+ for(let start=0;;start+=200){
+   const rows=unwrap(await db().from('aguila_alumnos').select('perfil,alias,estado,creado,vence').order('creado',{ascending:false}).order('perfil').range(start,start+199))
+   if(!rows.length)break
+   const scores=unwrap(await db().from('aguila_avance').select('perfil,completados').in('perfil',rows.map(r=>r.perfil)))
+   const totals=new Map(scores.map(r=>[r.perfil,r.completados]))
+   result.push(...rows.map(r=>({...r,done:totals.get(r.perfil)||0})))
+   if(rows.length<200)break
+ }
+ return result
+}

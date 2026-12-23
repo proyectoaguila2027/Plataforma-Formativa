@@ -2,7 +2,7 @@ import {readFile} from 'node:fs/promises'
 import {randomBytes} from 'node:crypto'
 import {setTimeout as wait} from 'node:timers/promises'
 import postgres from 'postgres'
-import {progress,advance,resources} from './cloud.js'
+import {progress,advance,resources,membership} from './cloud.js'
 
 // Run in Vercel production only. A failed migration never replaces the active deployment.
 if(process.env.VERCEL_ENV==='production'){
@@ -19,13 +19,16 @@ if(process.env.VERCEL_ENV==='production'){
       const [security]=await tx`select not has_table_privilege('anon','public.aguila_recursos','UPDATE')
         and not has_table_privilege('anon','public.aguila_avance','SELECT')
         and not has_table_privilege('authenticated','public.aguila_avance','SELECT')
+        and not has_table_privilege('anon','public.aguila_alumnos','SELECT')
+        and not has_table_privilege('authenticated','public.aguila_alumnos','UPDATE')
+        and not has_function_privilege('anon','public.aguila_solicitar(text,text,text)','EXECUTE')
         and not has_function_privilege('anon','public.aguila_avanzar(text,integer)','EXECUTE') as ok`
       if(!security.ok)throw Error('Grants')
     })
     console.log('Águila · Tablas y permisos comprobados')
     stage='lectura mediante Supabase'
     for(let n=0;n<6;n++){
-      try{await resources();await progress(profile);break}
+      try{await resources();await progress(profile);await membership(profile);break}
       catch(error){if(n===5)throw error;await wait(1500)}
     }
     stage='sincronización'
