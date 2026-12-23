@@ -87,3 +87,17 @@ $$;
 revoke all on function public.aguila_intento(text) from public,anon,authenticated;
 grant execute on function public.aguila_intento(text) to service_role;
 notify pgrst,'reload schema';
+
+create table if not exists public.aguila_avisos (
+ id integer primary key check(id=1),
+ claves jsonb not null,
+ dispositivo jsonb
+);
+alter table public.aguila_avisos enable row level security;
+revoke all on public.aguila_avisos from public,anon,authenticated;
+grant select,insert,update on public.aguila_avisos to service_role;
+notify pgrst,'reload schema';
+
+alter table public.aguila_alumnos add column if not exists correo_anterior boolean not null default false;
+create unique index if not exists aguila_alias_correo on public.aguila_alumnos(lower(alias)) where correo_anterior;
+notify pgrst,'reload schema';

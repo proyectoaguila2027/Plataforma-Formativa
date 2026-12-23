@@ -19,6 +19,8 @@ if(process.env.VERCEL_ENV==='production'){
       const [security]=await tx`select not has_table_privilege('anon','public.aguila_recursos','UPDATE')
         and not has_table_privilege('anon','public.aguila_avance','SELECT')
         and not has_table_privilege('authenticated','public.aguila_avance','SELECT')
+        and not has_table_privilege('anon','public.aguila_avisos','SELECT')
+        and not has_table_privilege('authenticated','public.aguila_avisos','UPDATE')
         and not has_table_privilege('anon','public.aguila_direccion','SELECT')
         and not has_table_privilege('authenticated','public.aguila_direccion','UPDATE')
         and not has_function_privilege('anon','public.aguila_intento(text)','EXECUTE')

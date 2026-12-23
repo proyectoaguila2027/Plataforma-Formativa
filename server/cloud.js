@@ -39,16 +39,25 @@ export async function enroll(perfil,alias,origin){
 export async function membership(perfil){
  return unwrap(await db().from('aguila_alumnos').select('estado,vence').eq('perfil',perfil).maybeSingle())
 }
-export async function decide(perfil,estado){
+export async function importMail(perfil,alias){
+ const {error}=await db().from('aguila_alumnos').insert({perfil,alias,estado:'pendiente',correo_anterior:true})
+ if(error?.code==='23505')return false
+ if(error)throw error
+ return true
+}
+export async function decide(perfil,estado,newProfile){
  const from=estado==='revocado'?'activo':'pendiente'
  const patch={estado,origen:null}
  if(estado==='activo')patch.vence=new Date(Date.now()+180*86400000).toISOString()
- return !!unwrap(await db().from('aguila_alumnos').update(patch).eq('perfil',perfil).eq('estado',from).select('perfil').maybeSingle())
+ if(newProfile)patch.perfil=newProfile
+ let query=db().from('aguila_alumnos').update(patch).eq('perfil',perfil).eq('estado',from)
+ if(estado==='activo')query=query.eq('correo_anterior',!!newProfile)
+ return !!unwrap(await query.select('perfil').maybeSingle())
 }
 export async function roster(){
  const result=[]
  for(let start=0;;start+=200){
-   const rows=unwrap(await db().from('aguila_alumnos').select('perfil,alias,estado,creado,vence').order('creado',{ascending:false}).order('perfil').range(start,start+199))
+   const rows=unwrap(await db().from('aguila_alumnos').select('perfil,alias,estado,creado,vence,correo_anterior').order('creado',{ascending:false}).order('perfil').range(start,start+199))
    if(!rows.length)break
    const scores=unwrap(await db().from('aguila_avance').select('perfil,completados').in('perfil',rows.map(r=>r.perfil)))
    const totals=new Map(scores.map(r=>[r.perfil,r.completados]))
@@ -67,4 +76,34 @@ export async function setAdminKey(value){
 }
 export async function allowAdminAttempt(origin){
  return unwrap(await db().rpc('aguila_intento',{p_origen:origin}))
+}
+
+async function settings(){
+ return unwrap(await db().from('aguila_avisos').select('claves,dispositivo').eq('id',1).maybeSingle())
+}
+export async function pushStatus(endpoint){
+ let row=await settings()
+ if(!row){
+   const {default:push}=await import('web-push')
+   unwrap(await db().from('aguila_avisos').upsert({id:1,claves:push.generateVAPIDKeys()},{ignoreDuplicates:true,onConflict:'id'}))
+   row=await settings()
+ }
+ return {publicKey:row.claves.publicKey,enabled:!!row.dispositivo,here:!!endpoint&&row.dispositivo?.endpoint===endpoint}
+}
+async function deliver(row,device,message){
+ const {default:push}=await import('web-push')
+ await push.sendNotification(device,message,{TTL:3600,timeout:3500,urgency:'high',vapidDetails:{subject:'mailto:proyectoaguila2026@gmail.com',...row.claves}})
+}
+export async function configurePush(device){
+ if(device)await deliver(await settings(),device,'test')
+ unwrap(await db().from('aguila_avisos').update({dispositivo:device}).eq('id',1).select('id').single())
+}
+export async function notifyApplication(test=false){
+ const row=await settings()
+ if(!row?.dispositivo)return false
+ try{await deliver(row,row.dispositivo,test?'test':'application');return true}
+ catch(e){
+   if([404,410].includes(e.statusCode))unwrap(await db().from('aguila_avisos').update({dispositivo:null}).eq('id',1).eq('dispositivo->>endpoint',row.dispositivo.endpoint))
+   throw e
+ }
 }
