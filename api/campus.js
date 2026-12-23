@@ -36,14 +36,39 @@ export async function runCampus(req,res,loadStore){
     const {code,action}=body
     if(typeof code!=='string'||code.length>256)return reply(400,{error:'Revisa tu código.'})
     const director=timingSafeEqual(digest(code),digest(admin))
-    if(!director&&!admitted(code,key))return reply(401,{error:'Código incorrecto o vencido. Pide uno nuevo a la dirección.'})
-    if(action==='invite')return director?reply(200,{invite:grant(key)}):reply(403,{})
     const profile=digest(code).toString('hex').slice(0,24)
+    let registry
+    if(['apply','enroll','roster','decide'].includes(action)||(!director&&/^AG-[A-Za-z0-9_-]{24}$/.test(code))){
+      if(action!=='apply'&&!director&&['enroll','roster','decide'].includes(action))return reply(403,{})
+      try{
+        registry=await loadStore()
+        if(action==='apply'||action==='enroll'){
+          const alias=typeof body.alias==='string'?body.alias.trim().normalize('NFC'):''
+          if(!/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ][A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9 _-]{1,31}$/.test(alias)||/\d{5}/.test(alias)||(action==='apply'&&body.confirmed!==true))return reply(400,{error:'Usa un alias de 2 a 32 caracteres sin datos de contacto y confirma la edad.'})
+          const invite='AG-'+randomBytes(18).toString('base64url')
+          const source=req.headers?.['x-vercel-forwarded-for']||req.socket?.remoteAddress||'shared'
+          const origin=action==='apply'?sign('registro:'+source,key):null
+          if(!await registry.enroll(digest(invite).toString('hex').slice(0,24),alias,origin))return reply(429,{error:'Hay muchas solicitudes. Inténtalo en diez minutos.'})
+          return reply(200,{invite,ref: digest(invite).toString('hex').slice(0,8)})
+        }
+        if(action==='roster')return reply(200,{rows:await registry.roster()})
+        if(action==='decide'){
+          if(!/^[a-f0-9]{24}$/.test(body.id)||typeof body.id!=='string'||!['activo','rechazado','revocado'].includes(body.state))return reply(400,{error:'Cambio no válido.'})
+          return await registry.decide(body.id,body.state)?reply(200,{ok:true}):reply(409,{error:'El estado cambió. Actualiza la lista.'})
+        }
+        const entry=await registry.membership(profile)
+        if(entry?.estado==='pendiente')return reply(403,{error:'Tu solicitud está pendiente de revisión. Conserva tu código.'})
+        if(entry?.estado==='rechazado')return reply(403,{error:'Solicitud rechazada. Consulta a Dirección.'})
+        if(entry?.estado!=='activo'||!(Date.parse(entry.vence)>Date.now()))return reply(403,{error:'Acceso inactivo o vencido. Consulta a Dirección.'})
+      }catch{return reply(503,{error:'No se pudo consultar el registro. Inténtalo más tarde.'})}
+    }
+    if(!director&&!registry&&!admitted(code,key))return reply(401,{error:'Código incorrecto o vencido. Pide uno nuevo a la dirección.'})
+    if(action==='invite')return director?reply(200,{invite:grant(key)}):reply(403,{})
     const defaults=JSON.parse(process.env.AGUILA_RESOURCES||'{}')
     if(action==='save'&&!director)return reply(403,{})
     if(action==='progress'&&(!Number.isInteger(body.done)||body.done<0||body.done>6))
       return reply(400,{error:'Avance no válido.'})
-    const store=await loadStore()
+    const store=registry||await loadStore()
     const local=!!req.saveLocal&&!store
     const cloud=!!store
     if(action==='progress'){
