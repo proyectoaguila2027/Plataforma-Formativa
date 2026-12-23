@@ -38,17 +38,79 @@ async function safe(f){
 async function copy(s){
  try{await navigator.clipboard.writeText(s);notice('Copiado al portapapeles.')}catch{notice('Selecciona y copia el texto manualmente.')}
 }
+function issuedCode(code){
+ return '<label>Código privado · guarda una copia ahora<input readonly value="'+esc(code)+'"></label>'+btn('copy','Copiar código','Copy','ghost')
+}
+const aliasField='<label>Alias del estudiante<input name="alias" required minlength="2" maxlength="32" autocomplete="off" placeholder="Ej. Cóndor Azul"></label>'
 function registration(){
- paint('Inscripción gratuita','Solicita tu cupo',
- '<p>Para jóvenes de 12 a 18 años. La dirección revisará tu solicitud y responderá al correo desde el que la envíes.</p><form id="register"><label>Nombre de pila<input name="first" required maxlength="40" autocomplete="given-name" placeholder="Tu nombre"></label><label class="tick"><input type="checkbox" required>Confirmo que tengo entre 12 y 18 años.</label><p class="hint">Si eres menor de edad, revisa la solicitud con tu apoderado. No incluyas documentos, dirección ni teléfono.</p><button class="btn gold">Preparar correo '+svg('Mail',18)+'</button></form>')
- $('#register').onsubmit=e=>{
+ paint('Inscripción gratuita','Solicita tu cupo','<p>Usa un alias que Dirección pueda reconocer. Evita apellidos, teléfonos y correos. Guardamos el alias, estado y avance para gestionar tu participación. Para pedir cambios escribe a '+mail+'.</p><form>'+aliasField+'<label class="tick"><input type="checkbox" required>Confirmo que tengo entre 12 y 18 años. Si soy menor de edad, revisé la solicitud con mi apoderado.</label><button class="btn gold">Enviar solicitud</button></form>')
+ $('form').onsubmit=e=>{
    e.preventDefault()
-   const name=new FormData(e.target).get('first').trim()
-   if(!name)return notice('Escribe tu nombre.')
-   const s='Hola, soy '+name+'. Tengo entre 12 y 18 años y me gustaría inscribirme en Proyecto Águila. ¿Me pueden indicar los próximos pasos? Gracias.'
-   paint('Inscripción · Último paso','Envía tu solicitud','<p>Aún no se ha enviado. Abre tu correo y pulsa Enviar, o copia el mensaje y envíalo a <strong>'+mail+'</strong>.</p><div class="example">'+esc(s)+'</div><div class="row"><a class="btn gold" href="mailto:'+mail+'?subject=Inscripci%C3%B3n%20Proyecto%20%C3%81guila&body='+encodeURIComponent(s)+'">Abrir correo '+svg('Send',17)+'</a>'+btn('copy','Copiar','Copy','ghost')+'</div>')
-   on('copy',()=>copy(s))
+   const f=e.target
+   safe(async v=>{
+     f.querySelector('button').disabled=true
+     try{
+       const {invite,ref}=await request('apply',{code:'',alias:f.elements.alias.value,confirmed:true})
+       if(version!==v)return
+       paint('Solicitud pendiente','Guarda tu código','<p>Referencia para Dirección: <strong>'+esc(ref)+'</strong>. Este código se muestra una sola vez. Úsalo en «Ingresar al campus» para consultar el estado y entrar cuando Dirección te apruebe. No recibirás un correo.</p>'+issuedCode(invite))
+       on('copy',()=>copy(invite))
+     }finally{f.querySelector('button').disabled=false}
+   })
  }
+}
+function students(){
+ paint('Dirección','Estudiantes','<div class="row">'+btn('back','Volver al panel',null,'ghost')+btn('reload','Actualizar','RotateCcw','ghost')+'</div><h3>Alta directa</h3><form>'+aliasField+'<button class="btn gold">Crear acceso activo</button></form><div id="issued"></div><hr><p id="counts" role="status">Cargando…</p><label>Buscar por alias o referencia<input id="search" type="search"></label><label>Estado<select id="filter"><option value="">Todos</option>'+['pendiente','activo','rechazado','revocado','vencido'].map(x=>'<option value="'+x+'">'+x+'</option>').join('')+'</select></label><p class="hint">Solo aparecen los registros nuevos. Los códigos anteriores conservan su vigencia. Verifica el alias y la referencia antes de aprobar.</p><div id="list"></div>',true)
+ const session=version
+ let rows=[],seq=0
+ const status=r=>r.estado==='activo'&&Date.parse(r.vence)<=Date.now()?'vencido':r.estado
+ function draw(){
+   const q=$('#search').value.trim().toLowerCase(),filter=$('#filter').value
+   const matches=rows.filter(r=>(!filter||status(r)===filter)&&(r.alias+' '+r.perfil.slice(0,8)).toLowerCase().includes(q))
+   $('#counts').textContent=rows.filter(r=>status(r)==='pendiente').length+' pendientes · '+rows.filter(r=>status(r)==='activo').length+' activos · '+matches.length+' en pantalla'
+   $('#list').innerHTML=matches.map(r=>{
+     const st=status(r)
+     const action=(label,to)=>'<button class="btn ghost" data-id="'+r.perfil+'" data-state="'+to+'">'+label+'</button>'
+     return '<article class="example"><strong>'+esc(r.alias)+'</strong> · '+st+'<p class="hint">Ref. '+r.perfil.slice(0,8)+' · '+new Date(r.creado).toLocaleDateString('es-CL')+'</p>'+(st==='activo'?'<p>'+r.done+' de 6 módulos · Vence el '+new Date(r.vence).toLocaleDateString('es-CL')+'</p><progress max="6" value="'+r.done+'"></progress>':'')+'<div class="row">'+(st==='pendiente'?action('Aprobar','activo')+action('Rechazar','rechazado'):st==='activo'?action('Revocar acceso','revocado'):'')+'</div></article>'
+   }).join('')||'<p>No hay registros para esta selección.</p>'
+ }
+ function load(){
+   const n=++seq
+   return safe(async v=>{
+     const data=await request('roster')
+     if(v!==version||n!==seq)return
+     rows=data.rows;draw()
+   })
+ }
+ on('back',admin);on('reload',load)
+ $('#search').oninput=draw;$('#filter').onchange=draw
+ $('#list').onclick=e=>{
+   const b=e.target.closest('[data-state]')
+   if(!b||b.disabled)return
+   const row=rows.find(r=>r.perfil===b.dataset.id)
+   if(!row||!window.confirm(b.textContent+' · '+row.alias+' ('+row.perfil.slice(0,8)+')?'))return
+   safe(async()=>{
+     b.disabled=true
+     try{
+       await request('decide',{id:row.perfil,state:b.dataset.state})
+       if(session===version){notice('Estado actualizado.');await load()}
+     }finally{b.disabled=false}
+   })
+ }
+ $('form').onsubmit=e=>{
+   e.preventDefault()
+   const f=e.target,b=f.querySelector('button'),alias=f.elements.alias.value.trim()
+   if($('#issued').textContent&&!window.confirm('¿Guardaste el código anterior? Al continuar dejará de verse.'))return
+   safe(async()=>{
+     b.disabled=true
+     try{
+       const {invite}=await request('enroll',{alias})
+       if(session!==version)return
+       $('#issued').innerHTML='<p>Acceso de '+esc(alias)+' válido por 180 días. Entrégalo en privado.</p>'+issuedCode(invite)
+       on('copy',()=>copy(invite));f.reset();await load()
+     }finally{b.disabled=false}
+   })
+ }
+ load()
 }
 function syncStatus(){
  const el=$('#sync-status')
@@ -136,7 +198,7 @@ function showLogin(){
 function admin(){
  const options=auth.modules.slice(0,6).map((m,i)=>'<option value="'+m.id+'">'+(i+1)+'. '+esc(m.title)+'</option>').join('')
  const modules=auth.modules.slice(0,6)
- const summary='<div id="overview"></div><hr><h3>Invitaciones</h3>'
+ const summary=btn('students','Estudiantes y solicitudes','ShieldCheck')+'<div id="overview"></div><hr>'
  function overview(){
    const rows=modules.map(m=>auth.resources[m.id]||{})
    const complete=rows.filter(r=>r.url&&r.meeting).length
@@ -152,7 +214,7 @@ function admin(){
      fields.meeting.focus({preventScroll:true})
    }))
  }
- paint('Dirección','Panel de administración',summary+'<p>Genera un código distinto para cada persona admitida. Dura 180 días. Compártelo en privado y conserva una copia.</p>'+btn('grant','Crear código','ShieldCheck')+'<div id="issued"></div><hr><h3>Clases y presentaciones</h3><p class="hint">'+(auth.cloud?'Los enlaces se publican al guardar. Quienes ya están en el campus pueden actualizar su ruta o volver a abrir el módulo.':auth.local?'Los cambios se aplican a este servidor local.':'Sin una base de datos, debes publicar los enlaces mediante la variable AGUILA_RESOURCES de Vercel y volver a desplegar.')+'</p><form><label>Módulo<select name="id">'+options+'</select></label><label>Sala virtual<input type="url" name="meeting" placeholder="https://meet.google.com/…"></label><label>Presentación o video<input type="url" name="url" placeholder="https://www.canva.com/…"></label><button class="btn gold">'+(auth.cloud?'Publicar enlaces':auth.local?'Guardar enlaces':'Preparar configuración')+'</button></form><div id="config"></div><div class="row">'+btn('preview','Vista de estudiante','Eye','ghost')+btn('close','Salir','LogOut','ghost')+'</div>',true)
+ paint('Dirección','Panel de administración',summary+'<h3>Clases y presentaciones</h3><p class="hint">'+(auth.cloud?'Los enlaces se publican al guardar. Quienes ya están en el campus pueden actualizar su ruta o volver a abrir el módulo.':auth.local?'Los cambios se aplican a este servidor local.':'Sin una base de datos, debes publicar los enlaces mediante la variable AGUILA_RESOURCES de Vercel y volver a desplegar.')+'</p><form><label>Módulo<select name="id">'+options+'</select></label><label>Sala virtual<input type="url" name="meeting" placeholder="https://meet.google.com/…"></label><label>Presentación o video<input type="url" name="url" placeholder="https://www.canva.com/…"></label><button class="btn gold">'+(auth.cloud?'Publicar enlaces':auth.local?'Guardar enlaces':'Preparar configuración')+'</button></form><div id="config"></div><div class="row">'+btn('preview','Vista de estudiante','Eye','ghost')+btn('close','Salir','LogOut','ghost')+'</div>',true)
  const form=$('form'),fields=form.elements
  function fill(){const r=auth.resources[fields.id.value];fields.meeting.value=r?.meeting||'';fields.url.value=r?.url||''}
  let selected=fields.id.value
@@ -168,11 +230,7 @@ function admin(){
  fill();fields.id.onchange=()=>selectModule(fields.id.value)
  overview()
  on('preview',dashboard)
- on('grant',()=>safe(async v=>{
-   const {invite}=await request('invite');if(v!==version)return
-   $('#issued').innerHTML='<label>Código personal<input readonly value="'+esc(invite)+'"></label>'+btn('copy','Copiar código','Copy','ghost')
-   on('copy',()=>copy(invite))
- }))
+ on('students',()=>{const saved=auth.resources[selected];if((fields.meeting.value===(saved?.meeting||'')&&fields.url.value===(saved?.url||''))||window.confirm('¿Descartar cambios sin guardar?'))students()})
  form.onsubmit=e=>{e.preventDefault();safe(async v=>{
    const payload=Object.fromEntries(new FormData(form))
    const submit=form.querySelector('button')
