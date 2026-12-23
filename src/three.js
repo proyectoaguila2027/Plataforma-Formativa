@@ -21,9 +21,10 @@ export function mount(host){
  }
  const dir=new THREE.Vector2()
  const move=e=>dir.set(e.clientX/innerWidth-.5,e.clientY/innerHeight-.5)
+ const panel=document.getElementById('panel')
  let last=0
  renderer.setAnimationLoop(t=>{
-   if(t-last<32||scrollY>innerHeight)return
+   if(panel?.open||t-last<32||scrollY>innerHeight)return
    last=t
    rings.forEach((o,i)=>{o.rotation.z=t*.00009*(i===1?-1:1);o.rotation.x=.4*Math.sin(t*.00048+i*2)+dir.y*.5;o.rotation.y=.28*Math.cos(i+t*.0006)+dir.x*.6})
    renderer.render(scene,camera)

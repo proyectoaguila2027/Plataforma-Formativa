@@ -212,3 +212,9 @@ progress::-webkit-progress-value{background:var(--gold)}
 .rail button{font-size:13px}
 .desk .tile{padding:14px}
 }
+
+body:has(#panel[open]) #root *,body:has(#panel[open]) #root *::before,body:has(#panel[open]) #root *::after{animation-play-state:paused!important}
+#panel.desk::backdrop{background:#030a16ed;backdrop-filter:none}
+.desk #list article{content-visibility:auto;contain-intrinsic-size:auto 190px}
+.rail button:nth-last-child(2){margin-top:8px}
+.desk .keybox{max-width:570px}

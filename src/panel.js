@@ -59,9 +59,38 @@ function registration(){
  }
 }
 const studentStatus=r=>r.estado==='activo'&&Date.parse(r.vence)<=Date.now()?'vencido':r.estado
+function accessSettings(){
+ paint('Dirección','Código de administración','<div class="tile keybox"><h3>Acceso personalizado</h3><p id="key-state" role="status">Consultando estado…</p><p>Este código permite gestionar estudiantes y clases. Solo el código principal puede cambiarlo o desactivarlo. Conserva el original en privado.</p><form><label>Código principal actual<input name="primary" type="password" required autocomplete="current-password"></label><label>Nueva contraseña<input name="next" required type="password" autocomplete="new-password" maxlength="1024" minlength="12"></label><p>De 12 a 1024 caracteres. Usa una contraseña única. Evita los prefijos AG- y DIR.</p><label>Repite la contraseña<input name="repeat" required type="password" autocomplete="new-password" maxlength="1024"></label><p>Al sustituir la contraseña anterior se invalidan sus sesiones. Guarda la nueva antes de continuar.</p><button class="btn gold">Guardar código personalizado</button></form>'+btn('remove','Desactivar código personalizado',null,'ghost')+'</div>',true)
+ const f=$('form'),remove=$('[data-do="remove"]'),submit=f.querySelector('button')
+ desk('security',()=>!f.elements.next.value||window.confirm('¿Descartar la contraseña sin guardar?'))
+ function change(action){
+   const fields=f.elements
+   if(action==='setKey'&&fields.next.value!==fields.repeat.value)return notice('Las contraseñas no coinciden.')
+   if(action==='removeKey'&&(!fields.primary.reportValidity()||!window.confirm('¿Desactivar el código personalizado y conservar solo el principal?')))return
+   notice('')
+   remove.disabled=submit.disabled=true
+   safe(async v=>{
+     try{
+       const result=await request(action,action==='keyStatus'?{}:{primary:fields.primary.value.trim(),next:action==='setKey'?fields.next.value:undefined})
+       if(version!==v)return
+       $('#key-state').textContent=result.enabled?'Código personalizado activo · Sesiones de 8 horas':'Solo está activo el código principal.'
+       remove.hidden=!result.enabled
+       if(action!=='keyStatus'){
+         f.reset()
+         notice(result.enabled?'Código guardado. Úsalo en Ingresar al campus.':'Código personalizado desactivado.')
+       }
+     }catch(e){if(v===version)$('#key-state').textContent='Vuelve a abrir esta sección para comprobar el estado.';throw e}
+     finally{remove.disabled=submit.disabled=false}
+   })
+ }
+ f.onsubmit=e=>{e.preventDefault();change('setKey')}
+ on('remove',()=>change('removeKey'))
+ change('keyStatus')
+}
 function desk(page,allow=()=>true){
  box.classList.add('desk')
  const items=[['home','Resumen','Compass',admin],['people','Estudiantes','Users',()=>students()],['requests','Solicitudes','ClipboardCheck',()=>students('pendiente')],['classes','Clases','MonitorPlay',classes],['report','Progreso','AudioLines',()=>admin(true)],['view','Vista de alumno','Eye',dashboard],['exit','Salir','LogOut',()=>box.close()]]
+ if(auth.owner)items.splice(5,0,['security','Seguridad','Lock',accessSettings])
  $('.sheet').insertAdjacentHTML('beforebegin','<aside class="rail" aria-label="Dirección"><div><img src="/icon.png" alt="">Proyecto Águila</div>'+items.map(([id,label,icon])=>'<button data-do="go-'+id+'" '+(page===id?'aria-current="page"':'')+'>'+svg(icon,18)+label+'</button>').join('')+'</aside>')
  items.forEach(([id,,,fn])=>on('go-'+id,()=>{if(page!==id&&allow())fn()}))
  $('.sheet').scrollTop=0
@@ -72,11 +101,11 @@ function admin(report=false){
  paint('Dirección · Campus',report?'Progreso formativo':'Resumen general','<div class="dtools"><span id="stamp" role="status">Consultando el campus…</span>'+btn('update','Actualizar','RotateCcw','ghost')+'</div><div id="metrics"></div>',true)
  desk(report?'report':'home')
  const update=$('[data-do="update"]')
- async function load(){
+ async function load(reload=false){
    const v=version
    update.disabled=true
    $('#stamp').textContent='Consultando el campus…'
-   const [roster,fresh]=await Promise.allSettled([request('roster'),request('refresh')])
+   const [roster,fresh]=await Promise.allSettled([request('roster'),reload?request('refresh'):{resources:auth.resources}])
    if(v!==version)return
    update.disabled=false
    if(fresh.status==='fulfilled')auth.resources=fresh.value.resources
@@ -102,7 +131,7 @@ function admin(report=false){
    cards.forEach(([id])=>on('stat-'+id,()=>{if(report&&id==='report')$('#metrics > .tile').scrollIntoView();else $('[data-do="go-'+id+'"]').click()}))
    on('review',()=>students(pending.length?'pendiente':''))
  }
- on('update',load);load()
+ on('update',()=>load(true));load()
 }
 function students(filterBy=""){
  paint('Dirección','Estudiantes','<div class="row">'+btn('reload','Actualizar','RotateCcw','ghost')+'</div><h3>Alta directa</h3><form>'+aliasField+'<button class="btn gold">Crear acceso activo</button></form><div id="issued"></div><hr><p id="counts" role="status">Cargando…</p><label>Buscar por alias o referencia<input id="search" type="search"></label><label>Estado<select id="filter"><option value="">Todos</option>'+['pendiente','activo','rechazado','revocado','vencido'].map(x=>'<option value="'+x+'">'+x+'</option>').join('')+'</select></label><p class="hint">Solo aparecen los registros nuevos. Los códigos anteriores conservan su vigencia. Verifica el alias y la referencia antes de aprobar.</p><div id="list"></div>',true)
@@ -228,7 +257,7 @@ async function login(code){
      on('retry',async e=>{const button=e.currentTarget;button.disabled=true;await login(code);button.disabled=false})
      return
    }
-   token=code;auth=data
+   token=data.session||code;auth=data;delete auth.session
    try{record=JSON.parse(localStorage.getItem(key()))||{}}catch{record={}}
    record.done=Number.isInteger(record.done)?Math.min(6,Math.max(0,record.done)):0
    const old=record.done
@@ -239,7 +268,7 @@ async function login(code){
  })
 }
 function showLogin(){
- paint('Acceso privado','Ingresa al campus','<p>Usa tu código de estudiante o de Dirección. El campus abrirá el panel correspondiente. Tus apuntes se guardan solo en este navegador.</p><form><label>Código de acceso<input required maxlength="256" name="code" type="password" autocomplete="current-password" placeholder="Pega tu código aquí"></label><button class="btn gold">Ingresar '+svg('ArrowRight',18)+'</button></form><button class="text" data-do="signup">Solicitar un cupo gratuito</button>')
+ paint('Acceso privado','Ingresa al campus','<p>Usa tu código de estudiante o de Dirección. El campus abrirá el panel correspondiente. Tus apuntes se guardan solo en este navegador.</p><form><label>Código de acceso<input required maxlength="1024" name="code" type="password" autocomplete="current-password" placeholder="Pega tu código aquí"></label><button class="btn gold">Ingresar '+svg('ArrowRight',18)+'</button></form><button class="text" data-do="signup">Solicitar un cupo gratuito</button>')
  $('form').onsubmit=async e=>{e.preventDefault();const b=$('form button');b.disabled=true;await login(new FormData(e.target).get('code').trim());b.disabled=false}
  on('signup',registration)
 }
