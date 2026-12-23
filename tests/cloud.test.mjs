@@ -155,3 +155,14 @@ test('La solicitud por correo no emite código hasta que Dirección aprueba',asy
  const approved=await call(admin,'decide',{id,state:'activo',mail:true},db)
  assert.equal((await call(approved.invite,'login',{},db)).status,200)
 })
+
+test('Un código antiguo vinculado conserva su avance y respeta la revocación',async()=>{
+ const code=grant(key)
+ const db={...store,membership:async()=>null}
+ await call(code,'progress',{done:2},db)
+ db.membership=async()=>({estado:'activo',vence:'2035-01-01'})
+ assert.equal((await call(code,'login',{},db)).done,2)
+ db.membership=async()=>({estado:'revocado',vence:'2035-01-01'})
+ assert.equal((await call(code,'login',{},db)).status,403)
+ assert.equal((await call(code,'progress',{done:3},db)).status,403)
+})
