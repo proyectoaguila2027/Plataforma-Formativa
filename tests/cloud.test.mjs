@@ -127,3 +127,31 @@ test('C처digo opcional de Direcci처n, cambios exclusivos del titular y revocaci�
  db.allowAdminAttempt=async()=>false
  assert.equal((await req(next)).status,429)
 })
+
+test('Avisos privados solo por solicitud confirmada y sin afectar la inscripci처n',async()=>{
+ let sent=0,allowed=true
+ const db={...store,enroll:async()=>allowed,notifyApplication:async()=>{sent++;throw Error('offline')},pushStatus:async()=>({enabled:false})}
+ const data={alias:'Demo',confirmed:true}
+ assert.equal((await call(a,'pushStatus',{},db)).status,403)
+ assert.equal((await call(a,'pushEnable',{},db)).status,403)
+ assert.equal((await call(a,'pushDisable',{},db)).status,403)
+ assert.equal((await call(admin,'pushStatus',{},db)).status,200)
+ assert.equal((await call(admin,'pushEnable',{subscription:{endpoint:'https://example.org'}},db)).status,400)
+ await call(admin,'enroll',data,db)
+ assert.equal(sent,0)
+ assert.equal((await call('','apply',data,db)).status,200)
+ assert.equal(sent,1)
+ allowed=false
+ assert.equal((await call('','apply',data,db)).status,429)
+ assert.equal(sent,1)
+})
+
+test('La solicitud por correo no emite c처digo hasta que Direcci처n aprueba',async()=>{
+ let id,profile
+ const db={...store,importMail:async ref=>{id=ref;return true},decide:async(ref,state,newId)=>{profile=newId;return ref===id},membership:async ref=>ref===profile?{estado:'activo',vence:'2035-01-01'}:null}
+ assert.equal((await call(a,'importMail',{alias:'Demo'},db)).status,403)
+ const r=await call(admin,'importMail',{alias:'Demo'},db)
+ assert(r.ok&&!r.invite)
+ const approved=await call(admin,'decide',{id,state:'activo',mail:true},db)
+ assert.equal((await call(approved.invite,'login',{},db)).status,200)
+})
