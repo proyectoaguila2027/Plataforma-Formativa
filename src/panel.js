@@ -111,8 +111,13 @@ window.addEventListener('online',refreshCampus)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&$('#sync-status'))refreshCampus()})
 async function login(code){
  await safe(async v=>{
-   const data=await request('login',{code})
+   const data=await request('login',{code,allowRecovery:true})
    if(v!==version||!box.open)return
+   if(data.recovery){
+     paint('Dirección','Acceso confirmado','<p>El campus no pudo leer los datos en la nube. Para evitar cambios accidentales, la publicación está bloqueada hasta recuperar la conexión.</p><div class="row">'+btn('retry','Reintentar')+btn('close','Salir','LogOut','ghost')+'</div>')
+     on('retry',async e=>{const button=e.currentTarget;button.disabled=true;await login(code);button.disabled=false})
+     return
+   }
    token=code;auth=data
    try{record=JSON.parse(localStorage.getItem(key()))||{}}catch{record={}}
    record.done=Number.isInteger(record.done)?Math.min(6,Math.max(0,record.done)):0
@@ -124,13 +129,15 @@ async function login(code){
  })
 }
 function showLogin(){
- paint('Acceso privado','Ingresa al campus','<p>Tu código personal recupera tus módulos e insignias. Tus apuntes se guardan solo en este navegador.</p><form><label>Código de acceso<input required maxlength="256" name="code" type="password" autocomplete="current-password" placeholder="Pega tu código aquí"></label><button class="btn gold">Ingresar '+svg('ArrowRight',18)+'</button></form><button class="text" data-do="signup">Solicitar un cupo gratuito</button>')
+ paint('Acceso privado','Ingresa al campus','<p>Usa tu código de estudiante o de Dirección. El campus abrirá el panel correspondiente. Tus apuntes se guardan solo en este navegador.</p><form><label>Código de acceso<input required maxlength="256" name="code" type="password" autocomplete="current-password" placeholder="Pega tu código aquí"></label><button class="btn gold">Ingresar '+svg('ArrowRight',18)+'</button></form><button class="text" data-do="signup">Solicitar un cupo gratuito</button>')
  $('form').onsubmit=async e=>{e.preventDefault();const b=$('form button');b.disabled=true;await login(new FormData(e.target).get('code').trim());b.disabled=false}
  on('signup',registration)
 }
 function admin(){
  const options=auth.modules.slice(0,6).map((m,i)=>'<option value="'+m.id+'">'+(i+1)+'. '+esc(m.title)+'</option>').join('')
- paint('Dirección','Gestionar el campus','<p>Genera un código distinto para cada persona admitida. Dura 180 días. Compártelo en privado y conserva una copia.</p>'+btn('grant','Crear código','ShieldCheck')+'<div id="issued"></div><hr><h3>Clases y presentaciones</h3><p class="hint">'+(auth.cloud?'Los enlaces se publican al guardar. Quienes ya están en el campus pueden actualizar su ruta o volver a abrir el módulo.':auth.local?'Los cambios se aplican a este servidor local.':'Sin una base de datos, debes publicar los enlaces mediante la variable AGUILA_RESOURCES de Vercel y volver a desplegar.')+'</p><form><label>Módulo<select name="id">'+options+'</select></label><label>Sala virtual<input type="url" name="meeting" placeholder="https://meet.google.com/…"></label><label>Presentación o video<input type="url" name="url" placeholder="https://www.canva.com/…"></label><button class="btn gold">'+(auth.cloud?'Publicar enlaces':auth.local?'Guardar enlaces':'Preparar configuración')+'</button></form><div id="config"></div><div class="row">'+btn('preview','Vista de estudiante','Eye','ghost')+btn('close','Salir','LogOut','ghost')+'</div>')
+ const links=auth.modules.slice(0,6).map(m=>auth.resources[m.id])
+ const summary='<h3>Resumen de los seis módulos</h3><p>'+links.filter(r=>r?.meeting).length+' con sala virtual · '+links.filter(r=>r?.url).length+' con presentación o video</p><hr><h3>Invitaciones</h3>'
+ paint('Dirección','Gestionar el campus',summary+'<p>Genera un código distinto para cada persona admitida. Dura 180 días. Compártelo en privado y conserva una copia.</p>'+btn('grant','Crear código','ShieldCheck')+'<div id="issued"></div><hr><h3>Clases y presentaciones</h3><p class="hint">'+(auth.cloud?'Los enlaces se publican al guardar. Quienes ya están en el campus pueden actualizar su ruta o volver a abrir el módulo.':auth.local?'Los cambios se aplican a este servidor local.':'Sin una base de datos, debes publicar los enlaces mediante la variable AGUILA_RESOURCES de Vercel y volver a desplegar.')+'</p><form><label>Módulo<select name="id">'+options+'</select></label><label>Sala virtual<input type="url" name="meeting" placeholder="https://meet.google.com/…"></label><label>Presentación o video<input type="url" name="url" placeholder="https://www.canva.com/…"></label><button class="btn gold">'+(auth.cloud?'Publicar enlaces':auth.local?'Guardar enlaces':'Preparar configuración')+'</button></form><div id="config"></div><div class="row">'+btn('preview','Vista de estudiante','Eye','ghost')+btn('close','Salir','LogOut','ghost')+'</div>')
  const form=$('form'),fields=form.elements
  function fill(){const r=auth.resources[fields.id.value];fields.meeting.value=r?.meeting||'';fields.url.value=r?.url||''}
  fill();fields.id.onchange=fill
