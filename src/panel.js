@@ -87,9 +87,65 @@ function accessSettings(){
  on('remove',()=>change('removeKey'))
  change('keyStatus')
 }
+let showRequests=false
+function openRequests(){
+ if(!box.open){showRequests=true;showLogin();return}
+ if(auth?.director){
+   if($('.rail [data-do="go-requests"]')?.hasAttribute('aria-current'))$('[data-do="reload"]')?.click()
+   else if($('[data-do="go-requests"]'))$('[data-do="go-requests"]').click()
+   else notice('Hay una postulación nueva. Vuelve a Dirección para revisarla.')
+ }else if(!auth)showRequests=true
+}
+navigator.serviceWorker?.addEventListener('message',e=>{if(e.data==='open-requests')openRequests()})
+function alerts(){
+ paint('Dirección','Avisos al teléfono','<div class="tile"><h3>Nuevas postulaciones</h3><p>Recibe un aviso por solicitud sin mostrar el alias del estudiante. Solo un dispositivo recibe los avisos de Dirección a la vez.</p><p id="push-state" role="status">Comprobando el dispositivo…</p><div class="row" id="push-actions"></div></div><p class="hint">En iPhone, abre el campus en Safari, toca Compartir → Agregar a inicio y entra desde el ícono. En Android, abre el campus en Chrome. Permite las notificaciones cuando te lo pida el teléfono.</p>',true)
+ desk('alerts')
+ const v=version
+ const state=$('#push-state'),actions=$('#push-actions')
+ let reg,sub,info
+ async function read(){
+   const compatible='Notification' in window&&'serviceWorker' in navigator&&'PushManager' in window
+   if(compatible){
+     reg=await navigator.serviceWorker.register('/avisos.js')
+     await navigator.serviceWorker.ready
+     sub=await reg.pushManager.getSubscription()
+   }
+   if(v!==version)return
+   info=await request('pushStatus',{endpoint:sub?.endpoint})
+   if(v!==version)return
+   const here=info.here&&compatible&&Notification.permission==='granted'
+   state.textContent=(here?'Avisos activos en este dispositivo.':info.enabled?'Hay un dispositivo registrado.':'Sin dispositivos registrados.')+(!compatible?' Este navegador no admite avisos aquí.':Notification.permission==='denied'?' Habilita las notificaciones del campus en los ajustes del teléfono.':'')
+   actions.innerHTML=(compatible&&!here&&Notification.permission!=='denied'?btn('enable','Activar en este teléfono','Radio'):'')+(here?btn('test','Enviar prueba','Send','ghost'):'')+(info.enabled?btn('disable','Desactivar avisos','CirclePause','ghost'):'')
+   on('enable',()=>run(async()=>{
+     if(info.enabled&&!window.confirm('¿Reemplazar el dispositivo registrado por este teléfono?'))return
+     if(await Notification.requestPermission()!=='granted'){notice('No se concedió permiso.');return}
+     if(v!==version)return
+     if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:info.publicKey})
+     if(v!==version)return
+     await request('pushEnable',{subscription:sub.toJSON()})
+     if(v===version)notice('Avisos activados. Revisa la notificación de prueba.')
+   }))
+   on('test',()=>run(async()=>{await request('pushTest');if(v===version)notice('Prueba enviada. Comprueba el teléfono.')}))
+   on('disable',()=>run(async()=>{
+     if(!window.confirm('¿Dejar de enviar avisos al dispositivo registrado?'))return
+     await request('pushDisable')
+     if(sub&&info.here)await sub.unsubscribe()
+     if(v===version)notice('Avisos desactivados.')
+   }))
+ }
+ function run(task){
+   safe(async()=>{
+     actions.querySelectorAll('button').forEach(b=>b.disabled=true)
+     try{await task();if(v===version)await read()}
+     finally{actions.querySelectorAll('button').forEach(b=>b.disabled=false)}
+   })
+ }
+ safe(read)
+}
 function desk(page,allow=()=>true){
  box.classList.add('desk')
  const items=[['home','Resumen','Compass',admin],['people','Estudiantes','Users',()=>students()],['requests','Solicitudes','ClipboardCheck',()=>students('pendiente')],['classes','Clases','MonitorPlay',classes],['report','Progreso','AudioLines',()=>admin(true)],['view','Vista de alumno','Eye',dashboard],['exit','Salir','LogOut',()=>box.close()]]
+ items.splice(5,0,['alerts','Avisos','Radio',alerts])
  if(auth.owner)items.splice(5,0,['security','Seguridad','Lock',accessSettings])
  $('.sheet').insertAdjacentHTML('beforebegin','<aside class="rail" aria-label="Dirección"><div><img src="/icon.png" alt="">Proyecto Águila</div>'+items.map(([id,label,icon])=>'<button data-do="go-'+id+'" '+(page===id?'aria-current="page"':'')+'>'+svg(icon,18)+label+'</button>').join('')+'</aside>')
  items.forEach(([id,,,fn])=>on('go-'+id,()=>{if(page!==id&&allow())fn()}))
@@ -134,7 +190,7 @@ function admin(report=false){
  on('update',()=>load(true));load()
 }
 function students(filterBy=""){
- paint('Dirección','Estudiantes','<div class="row">'+btn('reload','Actualizar','RotateCcw','ghost')+'</div><h3>Alta directa</h3><form>'+aliasField+'<button class="btn gold">Crear acceso activo</button></form><div id="issued"></div><hr><p id="counts" role="status">Cargando…</p><label>Buscar por alias o referencia<input id="search" type="search"></label><label>Estado<select id="filter"><option value="">Todos</option>'+['pendiente','activo','rechazado','revocado','vencido'].map(x=>'<option value="'+x+'">'+x+'</option>').join('')+'</select></label><p class="hint">Solo aparecen los registros nuevos. Los códigos anteriores conservan su vigencia. Verifica el alias y la referencia antes de aprobar.</p><div id="list"></div>',true)
+ paint('Dirección','Estudiantes','<div class="row">'+btn('reload','Actualizar','RotateCcw','ghost')+'</div><h3>'+(filterBy?'Postulación por correo':'Alta directa')+'</h3><form>'+aliasField+'<button class="btn gold">'+(filterBy?'Registrar solicitud pendiente':'Crear acceso activo')+'</button></form><div id="issued"></div><hr><p id="counts" role="status">Cargando…</p><label>Buscar por alias o referencia<input id="search" type="search"></label><label>Estado<select id="filter"><option value="">Todos</option>'+['pendiente','activo','rechazado','revocado','vencido'].map(x=>'<option value="'+x+'">'+x+'</option>').join('')+'</select></label><p class="hint">En Solicitudes puedes registrar correos anteriores por alias. Al aprobarlos se genera el código para entregar en privado. Verifica el alias y la referencia antes de aprobar.</p><div id="list"></div>',true)
  desk(filterBy?'requests':'people',()=>!$('#issued').textContent||window.confirm('¿Guardaste el código? Al salir dejará de verse.'))
  $('#filter').value=filterBy
  const session=version
@@ -147,7 +203,7 @@ function students(filterBy=""){
    $('#list').innerHTML=matches.map(r=>{
      const st=status(r)
      const action=(label,to)=>'<button class="btn ghost" data-id="'+r.perfil+'" data-state="'+to+'">'+label+'</button>'
-     return '<article class="example"><strong>'+esc(r.alias)+'</strong> · '+st+'<p class="hint">Ref. '+r.perfil.slice(0,8)+' · '+new Date(r.creado).toLocaleDateString('es-CL')+'</p>'+(st==='activo'?'<p>'+r.done+' de 6 módulos · Vence el '+new Date(r.vence).toLocaleDateString('es-CL')+'</p><progress max="6" value="'+r.done+'"></progress>':'')+'<div class="row">'+(st==='pendiente'?action('Aprobar','activo')+action('Rechazar','rechazado'):st==='activo'?action('Revocar acceso','revocado'):'')+'</div></article>'
+     return '<article class="example"><strong>'+esc(r.alias)+'</strong> · '+st+(r.correo_anterior?' · Correo':'')+'<p class="hint">Ref. '+r.perfil.slice(0,8)+' · '+new Date(r.creado).toLocaleDateString('es-CL')+'</p>'+(st==='activo'?'<p>'+r.done+' de 6 módulos · Vence el '+new Date(r.vence).toLocaleDateString('es-CL')+'</p><progress max="6" value="'+r.done+'"></progress>':'')+'<div class="row">'+(st==='pendiente'?action('Aprobar','activo')+action('Rechazar','rechazado'):st==='activo'?action('Revocar acceso','revocado'):'')+'</div></article>'
    }).join('')||'<p>No hay registros para esta selección.</p>'
  }
  function load(){
@@ -168,7 +224,12 @@ function students(filterBy=""){
    safe(async()=>{
      b.disabled=true
      try{
-       await request('decide',{id:row.perfil,state:b.dataset.state})
+       if(row.correo_anterior&&b.dataset.state==='activo'&&$('#issued').textContent&&!window.confirm('¿Ya guardaste el código anterior?'))return
+       const {invite}=await request('decide',{id:row.perfil,state:b.dataset.state,mail:!!row.correo_anterior})
+       if(invite&&session===version){
+         $('#issued').innerHTML='<p>Entrega este código a '+esc(row.alias)+' por privado. No se envía automáticamente.</p>'+issuedCode(invite)
+         on('copy',()=>copy(invite));$('#issued').scrollIntoView({block:'center'})
+       }
        if(session===version){notice('Estado actualizado.');await load()}
      }finally{b.disabled=false}
    })
@@ -180,6 +241,11 @@ function students(filterBy=""){
    safe(async()=>{
      b.disabled=true
      try{
+       if(filterBy){
+         await request('importMail',{alias})
+         if(session===version){f.reset();$('#filter').value='pendiente';$('#search').value='';notice('Solicitud registrada sin aprobar.');await load()}
+         return
+       }
        const {invite}=await request('enroll',{alias})
        if(session!==version)return
        $('#issued').innerHTML='<p>Acceso de '+esc(alias)+' válido por 180 días. Entrégalo en privado.</p>'+issuedCode(invite)
@@ -263,7 +329,10 @@ async function login(code){
    const old=record.done
    record.done=Math.max(old,data.done||0)
    if(record.done>old)save()
-   auth.director?admin():dashboard()
+   if(auth.director&&showRequests)students('pendiente')
+   else if(auth.director)admin()
+   else dashboard()
+   showRequests=false
    if(auth.cloud&&old>auth.done)syncProgress()
  })
 }
@@ -443,6 +512,10 @@ function lesson(){
 }
 export function openPanel(action){if(action==='register')registration();else showLogin()}
 export function autoLogin(){
+ if(new URLSearchParams(location.search).get('panel')==='solicitudes'){
+   history.replaceState(null,'',location.pathname)
+   openRequests();return
+ }
  if(location.hash.startsWith('#acceso=')){
    const code=location.hash.slice(8)
    history.replaceState(null,'',location.pathname)
